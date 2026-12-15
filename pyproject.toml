@@ -1,7 +1,7 @@
 [project]
 name = "kvlease"
 version = "0.0.1"
-description = "TTL-based KV-cache pinning for LLM agents on vLLM (reproducing Continuum) and lease-aware routing across GPUs"
+description = "LLM serving project"
 requires-python = ">=3.10"
 dependencies = ["aiohttp>=3.9"]
 

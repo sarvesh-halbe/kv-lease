@@ -3,7 +3,7 @@
 Definitions (all times in seconds):
   job completion time (JCT) = last turn finished - job arrived.
       Includes tool time, because that is what an agent user waits for.
-      This is Continuum's main metric.
+      This is the main metric.
   serving time per job = JCT - total tool time. The part the server is
       responsible for: queueing + prefill + decode across all turns.
   TTFT (time to first token) per turn = first token arrived - agent was ready.

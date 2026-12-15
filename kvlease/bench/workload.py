@@ -1,6 +1,6 @@
 """Agent workload description: jobs made of turns.
 
-An agent *job* (Continuum calls it a "program") is one task, such as fixing one
+An agent *job* (also called a "program") is one task, such as fixing one
 SWE-Bench bug. It is a sequence of *turns*. In each turn the agent sends the
 whole conversation so far to the model, gets an answer, and then runs a tool
 for some time before the next turn.
@@ -68,7 +68,7 @@ def synthetic_jobs(
     """Make a synthetic agent workload.
 
     Arrivals follow a Poisson process (random gaps with mean 1/jobs_per_second),
-    which is what Continuum's job distributor uses. Tool times are drawn from an
+    a common model for independent job arrivals. Tool times are drawn from an
     exponential distribution, a placeholder until we load real SWE-Bench or BFCL
     traces. The default ranges are guesses, not numbers from the paper.
     """

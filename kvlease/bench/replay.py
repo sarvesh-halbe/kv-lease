@@ -12,7 +12,7 @@ like real agents sharing one serving deployment. For each turn the task:
 
 Appending the model's *actual* answer matters: the next prompt then starts
 with exactly the tokens the server already has in its KV cache, so the server
-can reuse that cache if it kept it. That reuse is what Continuum is about.
+can reuse that cache if it kept it.
 
 The URL can point at the fake server (tests), one vLLM instance, or a router.
 
