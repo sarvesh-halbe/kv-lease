@@ -1,0 +1,201 @@
+"""Replay an agent workload against an OpenAI-compatible server.
+
+Each job runs as its own asyncio task, so many agents are "in flight" at once,
+like real agents sharing one serving deployment. For each turn the task:
+
+  1. sends the whole conversation so far (streaming), with max_tokens set to
+     the turn's output length,
+  2. records when it sent, when the first token arrived, and when it finished,
+  3. appends the model's actual answer plus the next tool output to the
+     conversation,
+  4. sleeps for the tool's duration, then goes to the next turn.
+
+Appending the model's *actual* answer matters: the next prompt then starts
+with exactly the tokens the server already has in its KV cache, so the server
+can reuse that cache if it kept it. That reuse is what Continuum is about.
+
+The URL can point at the fake server (tests), one vLLM instance, or a router.
+
+Usage:
+    python -m kvlease.bench.replay --url http://localhost:8000 \
+        --workload configs/smoke.json --out results/smoke.jsonl
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import random
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import aiohttp
+
+from kvlease.bench.workload import Job, load_jobs, synthetic_jobs
+
+# A small word list used to build filler text. With Llama tokenizers most of
+# these are one token each when preceded by a space, so N words is roughly N
+# tokens. This is an approximation; exact token counts come from the server's
+# usage field, which we record.
+_WORDS = (
+    "the of and to in is for on that with as by at from it be this are was or an "
+    "file code test line error value function return call output input data run"
+).split()
+
+
+def filler_text(n_tokens: int, rng: random.Random, tag: str) -> str:
+    # The tag (job id + turn) at the start makes each job's text unique, so two
+    # jobs never share a prefix by accident and confuse cache-hit numbers.
+    return f"[{tag}] " + " ".join(rng.choice(_WORDS) for _ in range(max(n_tokens - 4, 1)))
+
+
+@dataclass
+class TurnRecord:
+    job_id: str
+    turn: int
+    num_turns: int
+    ready_s: float  # agent ready to send (after arrival or after the tool finished)
+    first_token_s: float | None
+    done_s: float | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    requested_output_tokens: int
+    tool_seconds: float
+    error: str | None = None
+
+
+async def _one_request(
+    session: aiohttp.ClientSession,
+    url: str,
+    model: str,
+    messages: list[dict],
+    max_tokens: int,
+    job_id: str,
+) -> tuple[str, float | None, dict | None]:
+    """Send one streaming chat request. Returns (text, first_token_time, usage)."""
+    body = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "temperature": 0.0,
+        # vLLM-specific: generate exactly max_tokens so output length matches
+        # the trace instead of depending on when the model chooses to stop.
+        "ignore_eos": True,
+        "min_tokens": max_tokens,
+        # Identifies the agent. A session-aware router can use this.
+        "user": job_id,
+    }
+    headers = {"X-Session-Id": job_id}
+    first_token_s = None
+    usage = None
+    parts: list[str] = []
+    async with session.post(f"{url}/v1/chat/completions", json=body, headers=headers) as resp:
+        if resp.status != 200:
+            raise RuntimeError(f"HTTP {resp.status}: {(await resp.text())[:200]}")
+        # Server-sent events: lines like "data: {...}" ending with "data: [DONE]".
+        async for raw in resp.content:
+            line = raw.decode().strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[len("data:"):].strip()
+            if payload == "[DONE]":
+                break
+            chunk = json.loads(payload)
+            if chunk.get("usage"):
+                usage = chunk["usage"]
+            for choice in chunk.get("choices", []):
+                piece = choice.get("delta", {}).get("content")
+                if piece:
+                    if first_token_s is None:
+                        first_token_s = time.monotonic()
+                    parts.append(piece)
+    return "".join(parts), first_token_s, usage
+
+
+async def run_job(
+    job: Job,
+    session: aiohttp.ClientSession,
+    url: str,
+    model: str,
+    t0: float,
+    records: list[TurnRecord],
+    seed: int,
+) -> None:
+    rng = random.Random(f"{seed}-{job.job_id}")
+    await asyncio.sleep(max(0.0, t0 + job.arrival_s - time.monotonic()))
+
+    messages: list[dict] = [
+        {"role": "system", "content": "You are a software engineering agent."},
+        {"role": "user", "content": filler_text(job.turns[0].new_input_tokens, rng, f"{job.job_id} t0")},
+    ]
+    for k, turn in enumerate(job.turns):
+        if k > 0:
+            # Tool output from the previous turn's action becomes new input.
+            messages.append(
+                {"role": "user", "content": filler_text(turn.new_input_tokens, rng, f"{job.job_id} t{k}")}
+            )
+        ready = time.monotonic()
+        rec = TurnRecord(
+            job_id=job.job_id, turn=k, num_turns=len(job.turns), ready_s=ready - t0,
+            first_token_s=None, done_s=None, prompt_tokens=None, completion_tokens=None,
+            requested_output_tokens=turn.output_tokens, tool_seconds=turn.tool_seconds,
+        )
+        try:
+            text, ft, usage = await _one_request(session, url, model, messages, turn.output_tokens, job.job_id)
+            rec.done_s = time.monotonic() - t0
+            rec.first_token_s = None if ft is None else ft - t0
+            if usage:
+                rec.prompt_tokens = usage.get("prompt_tokens")
+                rec.completion_tokens = usage.get("completion_tokens")
+        except Exception as e:  # record and stop this job; one failure shouldn't kill the run
+            rec.error = repr(e)[:300]
+            records.append(rec)
+            return
+        records.append(rec)
+        messages.append({"role": "assistant", "content": text})
+        if turn.tool_seconds > 0:
+            await asyncio.sleep(turn.tool_seconds)  # the "tool call"
+
+
+async def replay(
+    jobs: list[Job], url: str, model: str, out_path: str | Path, seed: int = 0,
+    timeout_s: float = 3600,
+) -> list[TurnRecord]:
+    records: list[TurnRecord] = []
+    timeout = aiohttp.ClientTimeout(total=timeout_s)
+    # limit=0: no client-side cap on open connections, so the client never
+    # becomes the queue. Queueing must happen in the server, where we measure it.
+    connector = aiohttp.TCPConnector(limit=0)
+    async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+        t0 = time.monotonic()
+        await asyncio.gather(*(run_job(j, session, url, model, t0, records, seed) for j in jobs))
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w") as f:
+        for r in sorted(records, key=lambda r: (r.job_id, r.turn)):
+            f.write(json.dumps(asdict(r)) + "\n")
+    return records
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--url", default="http://localhost:8000")
+    p.add_argument("--model", default="fake-model")
+    p.add_argument("--workload", help="JSON file from workload.save_jobs; omit to use --synthetic-jobs")
+    p.add_argument("--synthetic-jobs", type=int, default=10)
+    p.add_argument("--jobs-per-second", type=float, default=0.5)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--out", default="results/run.jsonl")
+    a = p.parse_args()
+    jobs = load_jobs(a.workload) if a.workload else synthetic_jobs(a.synthetic_jobs, a.jobs_per_second, seed=a.seed)
+    recs = asyncio.run(replay(jobs, a.url, a.model, a.out, seed=a.seed))
+    errors = sum(r.error is not None for r in recs)
+    print(f"wrote {len(recs)} turn records for {len(jobs)} jobs to {a.out} ({errors} errors)")
+
+
+if __name__ == "__main__":
+    main()

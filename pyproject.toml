@@ -1,0 +1,19 @@
+[project]
+name = "kvlease"
+version = "0.0.1"
+description = "TTL-based KV-cache pinning for LLM agents on vLLM (reproducing Continuum) and lease-aware routing across GPUs"
+requires-python = ">=3.10"
+dependencies = ["aiohttp>=3.9"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["kvlease*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
