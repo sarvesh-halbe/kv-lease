@@ -1,0 +1,178 @@
+[
+ {
+  "job_id": "job-0000",
+  "arrival_s": 1.861,
+  "turns": [
+   {
+    "new_input_tokens": 1041,
+    "output_tokens": 63,
+    "tool_seconds": 3.3657786859273497
+   },
+   {
+    "new_input_tokens": 348,
+    "output_tokens": 81,
+    "tool_seconds": 2.503897827448517
+   },
+   {
+    "new_input_tokens": 255,
+    "output_tokens": 91,
+    "tool_seconds": 0.4432438858743113
+   },
+   {
+    "new_input_tokens": 211,
+    "output_tokens": 94,
+    "tool_seconds": 0.14997871730905277
+   },
+   {
+    "new_input_tokens": 171,
+    "output_tokens": 42,
+    "tool_seconds": 0.9633010970985334
+   },
+   {
+    "new_input_tokens": 228,
+    "output_tokens": 98,
+    "tool_seconds": 0.0
+   }
+  ]
+ },
+ {
+  "job_id": "job-0001",
+  "arrival_s": 5.923,
+  "turns": [
+   {
+    "new_input_tokens": 1317,
+    "output_tokens": 42,
+    "tool_seconds": 1.3087103594718452
+   },
+   {
+    "new_input_tokens": 269,
+    "output_tokens": 90,
+    "tool_seconds": 0.8205571849180341
+   },
+   {
+    "new_input_tokens": 281,
+    "output_tokens": 85,
+    "tool_seconds": 0.38008497511644856
+   },
+   {
+    "new_input_tokens": 204,
+    "output_tokens": 100,
+    "tool_seconds": 0.0
+   }
+  ]
+ },
+ {
+  "job_id": "job-0002",
+  "arrival_s": 6.571,
+  "turns": [
+   {
+    "new_input_tokens": 1063,
+    "output_tokens": 100,
+    "tool_seconds": 2.4768727722605464
+   },
+   {
+    "new_input_tokens": 147,
+    "output_tokens": 81,
+    "tool_seconds": 1.238748612664652
+   },
+   {
+    "new_input_tokens": 100,
+    "output_tokens": 108,
+    "tool_seconds": 0.6803847014954023
+   },
+   {
+    "new_input_tokens": 270,
+    "output_tokens": 61,
+    "tool_seconds": 1.3103656168901217
+   },
+   {
+    "new_input_tokens": 132,
+    "output_tokens": 54,
+    "tool_seconds": 0.0
+   }
+  ]
+ },
+ {
+  "job_id": "job-0003",
+  "arrival_s": 9.06,
+  "turns": [
+   {
+    "new_input_tokens": 1244,
+    "output_tokens": 48,
+    "tool_seconds": 1.6254629770403373
+   },
+   {
+    "new_input_tokens": 329,
+    "output_tokens": 41,
+    "tool_seconds": 0.08386631177168291
+   },
+   {
+    "new_input_tokens": 263,
+    "output_tokens": 95,
+    "tool_seconds": 6.200523299601899
+   },
+   {
+    "new_input_tokens": 350,
+    "output_tokens": 43,
+    "tool_seconds": 0.0
+   }
+  ]
+ },
+ {
+  "job_id": "job-0004",
+  "arrival_s": 9.419,
+  "turns": [
+   {
+    "new_input_tokens": 1723,
+    "output_tokens": 45,
+    "tool_seconds": 0.7928369416677188
+   },
+   {
+    "new_input_tokens": 376,
+    "output_tokens": 56,
+    "tool_seconds": 3.3197615333650745
+   },
+   {
+    "new_input_tokens": 380,
+    "output_tokens": 105,
+    "tool_seconds": 0.33919611290047963
+   },
+   {
+    "new_input_tokens": 146,
+    "output_tokens": 106,
+    "tool_seconds": 1.5991659467812627
+   },
+   {
+    "new_input_tokens": 262,
+    "output_tokens": 103,
+    "tool_seconds": 0.0
+   }
+  ]
+ },
+ {
+  "job_id": "job-0005",
+  "arrival_s": 9.696,
+  "turns": [
+   {
+    "new_input_tokens": 1193,
+    "output_tokens": 53,
+    "tool_seconds": 0.033528257448384835
+   },
+   {
+    "new_input_tokens": 233,
+    "output_tokens": 90,
+    "tool_seconds": 0.0715875724753096
+   },
+   {
+    "new_input_tokens": 166,
+    "output_tokens": 49,
+    "tool_seconds": 2.5689103993417954
+   },
+   {
+    "new_input_tokens": 141,
+    "output_tokens": 119,
+    "tool_seconds": 0.0
+   }
+  ]
+ }
+]

@@ -1,0 +1,6 @@
+# pip constraints for the lab venv (~/kvlease-env), used via PIP_CONSTRAINT
+# set in its bin/activate. Keeps the pip CUDA toolkit at 13.0 to match torch
+# cu130, so FlashInfer JIT builds (CUDA_HOME=$VIRTUAL_ENV/cuda13) work.
+nvidia-cuda-nvcc==13.0.88
+nvidia-cuda-crt==13.0.88
+nvidia-nvvm==13.0.88
