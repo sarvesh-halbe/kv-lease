@@ -8,6 +8,7 @@ A run config is a small JSON file naming the server settings and the workload:
       "port": 8000,
       "gpu_memory_utilization": 0.5,
       "num_gpu_blocks": null,          # optional; null lets vLLM size the KV cache
+      "max_model_len": null,           # optional; null uses the model's full context
       "workload": "configs/smoke.json"
     }
 
@@ -43,7 +44,7 @@ from pathlib import Path
 RESULTS = Path("results")
 REQUIRED = ("name", "model", "port", "gpu_memory_utilization", "workload")
 # The keys that define the server. A running server must match these exactly.
-SERVER_KEYS = ("model", "port", "gpu_memory_utilization", "num_gpu_blocks")
+SERVER_KEYS = ("model", "port", "gpu_memory_utilization", "num_gpu_blocks", "max_model_len")
 
 
 def load_run_config(path: str | Path) -> dict:
@@ -52,6 +53,7 @@ def load_run_config(path: str | Path) -> dict:
     if missing:
         raise ValueError(f"{path}: missing {', '.join(missing)}")
     cfg.setdefault("num_gpu_blocks", None)
+    cfg.setdefault("max_model_len", None)
     return cfg
 
 
@@ -67,6 +69,8 @@ def build_command(cfg: dict) -> list[str]:
            "--gpu-memory-utilization", str(cfg["gpu_memory_utilization"]),
            # Puts cached_tokens in each response's usage, so we can see hits per turn.
            "--enable-prompt-tokens-details"]
+    if cfg.get("max_model_len") is not None:
+        cmd += ["--max-model-len", str(cfg["max_model_len"])]
     if cfg.get("num_gpu_blocks") is not None:
         cmd += ["--num-gpu-blocks-override", str(cfg["num_gpu_blocks"])]
     return cmd

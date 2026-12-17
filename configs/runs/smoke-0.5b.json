@@ -4,5 +4,6 @@
   "port": 8000,
   "gpu_memory_utilization": 0.5,
   "num_gpu_blocks": null,
+  "max_model_len": null,
   "workload": "configs/smoke.json"
 }

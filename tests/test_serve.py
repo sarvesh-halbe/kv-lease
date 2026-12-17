@@ -8,7 +8,7 @@ from kvlease.bench.serve import (build_command, load_run_config, parse_cache_con
                                  parse_kv_cache_tokens)
 
 CFG = {"name": "t", "model": "m", "port": 8000, "gpu_memory_utilization": 0.5,
-       "num_gpu_blocks": None, "workload": "w.json"}
+       "num_gpu_blocks": None, "max_model_len": None, "workload": "w.json"}
 
 
 def test_command_passes_memory_and_omits_blocks_when_unset():
@@ -17,17 +17,20 @@ def test_command_passes_memory_and_omits_blocks_when_unset():
     assert cmd[cmd.index("--gpu-memory-utilization") + 1] == "0.5"
     assert cmd[cmd.index("--port") + 1] == "8000"
     assert "--num-gpu-blocks-override" not in cmd
+    assert "--max-model-len" not in cmd
 
 
-def test_command_passes_block_override():
-    cmd = build_command({**CFG, "num_gpu_blocks": 2000})
+def test_command_passes_block_override_and_context_cap():
+    cmd = build_command({**CFG, "num_gpu_blocks": 2000, "max_model_len": 8192})
     assert cmd[cmd.index("--num-gpu-blocks-override") + 1] == "2000"
+    assert cmd[cmd.index("--max-model-len") + 1] == "8192"
 
 
 def test_config_requires_keys_and_defaults_blocks(tmp_path):
     p = tmp_path / "c.json"
     p.write_text(json.dumps({k: v for k, v in CFG.items() if k != "num_gpu_blocks"}))
-    assert load_run_config(p)["num_gpu_blocks"] is None
+    cfg = load_run_config(p)
+    assert cfg["num_gpu_blocks"] is None and cfg["max_model_len"] is None
     p.write_text(json.dumps({"name": "t"}))
     with pytest.raises(ValueError, match="missing"):
         load_run_config(p)
