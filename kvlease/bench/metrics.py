@@ -37,6 +37,7 @@ def summarize(path: str | Path) -> dict:
     lines = [json.loads(l) for l in Path(path).read_text().splitlines() if l.strip()]
     rows = [r for r in lines if "record" not in r]  # turn records
     server = next((r for r in lines if r.get("record") == "server_metrics"), None)
+    run = next((r for r in lines if r.get("record") == "run"), None)
     by_job: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by_job[r["job_id"]].append(r)
@@ -72,6 +73,8 @@ def summarize(path: str | Path) -> dict:
         "server": None if server is None or "delta" not in server else {
             **server["delta"], "prefix_cache_hit_rate": server["prefix_cache_hit_rate"],
             "during": server.get("during")},
+        "run": None if run is None else {
+            "seed": run["seed"], **run["server"], "kv_blocks": run["kv_cache"]["kv_blocks"]},
     }
 
 

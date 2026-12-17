@@ -197,23 +197,7 @@ async def replay(
     return records, server
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--url", default="http://localhost:8000")
-    p.add_argument("--model", default="fake-model")
-    p.add_argument("--workload", help="JSON file from workload.save_jobs; omit to use --synthetic-jobs")
-    p.add_argument("--synthetic-jobs", type=int, default=10)
-    p.add_argument("--jobs-per-second", type=float, default=0.5)
-    p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--out", default="results/run.jsonl")
-    p.add_argument("--sample-interval", type=float, default=1.0,
-                   help="seconds between /metrics polls during the run; 0 turns sampling off")
-    a = p.parse_args()
-    jobs = load_jobs(a.workload) if a.workload else synthetic_jobs(a.synthetic_jobs, a.jobs_per_second, seed=a.seed)
-    recs, server = asyncio.run(replay(jobs, a.url, a.model, a.out, seed=a.seed,
-                                             sample_interval_s=a.sample_interval))
-    errors = sum(r.error is not None for r in recs)
-    print(f"wrote {len(recs)} turn records for {len(jobs)} jobs to {a.out} ({errors} errors)")
+def print_server_metrics(server: dict | None) -> None:
     if server is None:
         print("server metrics: none (no /metrics at this URL)")
     else:
@@ -232,6 +216,25 @@ def main() -> None:
                 parts.append(f"KV cache usage peak {kv['peak']:.1%} mean {kv['mean']:.1%}")
             print(f"during run ({dur['samples']} samples): " + ", ".join(parts))
 
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--url", default="http://localhost:8000")
+    p.add_argument("--model", default="fake-model")
+    p.add_argument("--workload", help="JSON file from workload.save_jobs; omit to use --synthetic-jobs")
+    p.add_argument("--synthetic-jobs", type=int, default=10)
+    p.add_argument("--jobs-per-second", type=float, default=0.5)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--out", default="results/run.jsonl")
+    p.add_argument("--sample-interval", type=float, default=1.0,
+                   help="seconds between /metrics polls during the run; 0 turns sampling off")
+    a = p.parse_args()
+    jobs = load_jobs(a.workload) if a.workload else synthetic_jobs(a.synthetic_jobs, a.jobs_per_second, seed=a.seed)
+    recs, server = asyncio.run(replay(jobs, a.url, a.model, a.out, seed=a.seed,
+                                             sample_interval_s=a.sample_interval))
+    errors = sum(r.error is not None for r in recs)
+    print(f"wrote {len(recs)} turn records for {len(jobs)} jobs to {a.out} ({errors} errors)")
+    print_server_metrics(server)
 
 if __name__ == "__main__":
     main()
