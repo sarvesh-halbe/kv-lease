@@ -5,16 +5,24 @@ not one run, so back-to-back runs blur together. The counters on /metrics
 only ever go up, so (after - before) is exactly what this run caused, provided
 nothing else sent traffic to the server meanwhile.
 
-Fields (summed over every label set, e.g. one per engine):
+Fields (summed over every label set, e.g. one per engine, unless noted):
   prefix_cache_queries  counter, tokens looked up in the prefix cache
   prefix_cache_hits     counter, of those, tokens found in the cache
   preemptions           counter, requests evicted mid-run to free KV memory
   requests_waiting      gauge, requests queued right now (a snapshot, so its
                         delta only says whether the queue drained, not how
                         long it got during the run)
+  kv_cache_usage        gauge, fraction of KV cache blocks in use (0..1);
+                        the max over engines, since summing fractions is meaningless
+
+The two gauges only mean something while the run is going, so sample()
+polls them about once a second and summarize_samples() keeps peak and mean.
 """
 
 from __future__ import annotations
+
+import asyncio
+import time
 
 import aiohttp
 
@@ -23,11 +31,17 @@ METRICS = {
     "prefix_cache_hits": "vllm:prefix_cache_hits_total",
     "preemptions": "vllm:num_preemptions_total",
     "requests_waiting": "vllm:num_requests_waiting",
+    "kv_cache_usage": "vllm:kv_cache_usage_perc",
 }
+# How to combine label sets (one per engine). Everything else is summed.
+_USE_MAX = {"kv_cache_usage"}
+# Only these get a before/after delta; the gauges are covered by sampling.
+_DIFFED = ("prefix_cache_queries", "prefix_cache_hits", "preemptions", "requests_waiting")
+SAMPLED = ("requests_waiting", "kv_cache_usage")
 
 
 def parse_prometheus(text: str) -> dict[str, float]:
-    """Pick our metrics out of Prometheus text format, summing across labels."""
+    """Pick our metrics out of Prometheus text format, combining label sets."""
     wanted = {v: k for k, v in METRICS.items()}
     out: dict[str, float] = {}
     for line in text.splitlines():
@@ -36,18 +50,23 @@ def parse_prometheus(text: str) -> dict[str, float]:
         name_part, _, value = line.rpartition(" ")
         name = name_part.split("{", 1)[0]
         if name in wanted:
-            out[wanted[name]] = out.get(wanted[name], 0.0) + float(value)
+            key, v = wanted[name], float(value)
+            if key not in out:
+                out[key] = v
+            else:
+                out[key] = max(out[key], v) if key in _USE_MAX else out[key] + v
     return out
 
 
 async def scrape(session: aiohttp.ClientSession, url: str) -> dict[str, float] | None:
     """Return our metrics from {url}/metrics, or None if the server has none (e.g. the fake server)."""
     try:
-        async with session.get(f"{url}/metrics") as resp:
+        # Own short timeout, so a stuck scrape can't hold up the run or the sampler.
+        async with session.get(f"{url}/metrics", timeout=aiohttp.ClientTimeout(total=5)) as resp:
             if resp.status != 200:
                 return None
             parsed = parse_prometheus(await resp.text())
-    except aiohttp.ClientError:
+    except (aiohttp.ClientError, asyncio.TimeoutError):
         return None
     return parsed or None
 
@@ -56,7 +75,7 @@ def diff(before: dict[str, float] | None, after: dict[str, float] | None) -> dic
     """Build the per-run record. None if either scrape failed."""
     if before is None or after is None:
         return None
-    delta = {k: after.get(k, 0.0) - before.get(k, 0.0) for k in METRICS}
+    delta = {k: after.get(k, 0.0) - before.get(k, 0.0) for k in _DIFFED}
     q, h = delta["prefix_cache_queries"], delta["prefix_cache_hits"]
     return {
         "before": before,
@@ -64,3 +83,30 @@ def diff(before: dict[str, float] | None, after: dict[str, float] | None) -> dic
         "delta": delta,
         "prefix_cache_hit_rate": h / q if q > 0 else None,
     }
+
+
+async def sample(
+    session: aiohttp.ClientSession, url: str, interval_s: float, stop: asyncio.Event, t0: float,
+) -> list[dict]:
+    """Poll the gauges every interval_s until stop is set. Failed scrapes are skipped."""
+    samples: list[dict] = []
+    while not stop.is_set():
+        m = await scrape(session, url)
+        if m is not None:
+            samples.append({"t_s": round(time.monotonic() - t0, 3), **{k: m.get(k) for k in SAMPLED}})
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval_s)
+        except asyncio.TimeoutError:
+            pass
+    return samples
+
+
+def summarize_samples(samples: list[dict], interval_s: float) -> dict | None:
+    """Peak and mean of each gauge over the run. None if nothing was sampled."""
+    if not samples:
+        return None
+    out: dict = {"samples": len(samples), "interval_s": interval_s}
+    for k in SAMPLED:
+        xs = [s[k] for s in samples if s.get(k) is not None]
+        out[k] = {"peak": max(xs), "mean": sum(xs) / len(xs)} if xs else None
+    return out

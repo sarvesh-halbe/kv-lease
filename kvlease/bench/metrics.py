@@ -70,7 +70,8 @@ def summarize(path: str | Path) -> dict:
         "jct_s": stats(jct), "serving_s_per_job": stats(serving), "ttft_s": stats(ttft),
         "throughput_jobs_per_s": len(jct) / span if span and span > 0 else float("nan"),
         "server": None if server is None or "delta" not in server else {
-            **server["delta"], "prefix_cache_hit_rate": server["prefix_cache_hit_rate"]},
+            **server["delta"], "prefix_cache_hit_rate": server["prefix_cache_hit_rate"],
+            "during": server.get("during")},
     }
 
 

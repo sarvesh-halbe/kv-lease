@@ -164,7 +164,7 @@ async def run_job(
 
 async def replay(
     jobs: list[Job], url: str, model: str, out_path: str | Path, seed: int = 0,
-    timeout_s: float = 3600,
+    timeout_s: float = 3600, sample_interval_s: float = 1.0,
 ) -> tuple[list[TurnRecord], dict | None]:
     """Run the jobs. Returns (turn records, server-metrics diff or None)."""
     records: list[TurnRecord] = []
@@ -175,9 +175,18 @@ async def replay(
     async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
         before = await server_metrics.scrape(session, url)
         t0 = time.monotonic()
+        stop = asyncio.Event()
+        sampler = None
+        if before is not None and sample_interval_s > 0:
+            sampler = asyncio.create_task(server_metrics.sample(session, url, sample_interval_s, stop, t0))
         await asyncio.gather(*(run_job(j, session, url, model, t0, records, seed) for j in jobs))
+        stop.set()
+        samples = await sampler if sampler else []
         after = await server_metrics.scrape(session, url)
     server = server_metrics.diff(before, after)
+    if server is not None:
+        server["during"] = server_metrics.summarize_samples(samples, sample_interval_s)
+        server["samples"] = samples  # small: one entry per second of run
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w") as f:
@@ -197,9 +206,12 @@ def main() -> None:
     p.add_argument("--jobs-per-second", type=float, default=0.5)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", default="results/run.jsonl")
+    p.add_argument("--sample-interval", type=float, default=1.0,
+                   help="seconds between /metrics polls during the run; 0 turns sampling off")
     a = p.parse_args()
     jobs = load_jobs(a.workload) if a.workload else synthetic_jobs(a.synthetic_jobs, a.jobs_per_second, seed=a.seed)
-    recs, server = asyncio.run(replay(jobs, a.url, a.model, a.out, seed=a.seed))
+    recs, server = asyncio.run(replay(jobs, a.url, a.model, a.out, seed=a.seed,
+                                             sample_interval_s=a.sample_interval))
     errors = sum(r.error is not None for r in recs)
     print(f"wrote {len(recs)} turn records for {len(jobs)} jobs to {a.out} ({errors} errors)")
     if server is None:
@@ -210,6 +222,15 @@ def main() -> None:
               f" / queries {d['prefix_cache_queries']:.0f} tokens"
               f" (hit rate {'n/a' if rate is None else f'{rate:.1%}'}),"
               f" preemptions {d['preemptions']:.0f}, waiting delta {d['requests_waiting']:+.0f}")
+        dur = server["during"]
+        if dur:
+            w, kv = dur["requests_waiting"], dur["kv_cache_usage"]
+            parts = []
+            if w:
+                parts.append(f"waiting peak {w['peak']:.0f} mean {w['mean']:.2f}")
+            if kv:
+                parts.append(f"KV cache usage peak {kv['peak']:.1%} mean {kv['mean']:.1%}")
+            print(f"during run ({dur['samples']} samples): " + ", ".join(parts))
 
 
 if __name__ == "__main__":

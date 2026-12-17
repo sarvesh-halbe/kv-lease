@@ -1,6 +1,19 @@
 """The /metrics diff: parsing, summing across engines, and the per-run hit rate."""
 
-from kvlease.bench.server_metrics import diff, parse_prometheus
+import asyncio
+import socket
+import time
+
+import aiohttp
+from aiohttp import web
+
+from kvlease.bench.server_metrics import diff, parse_prometheus, sample, summarize_samples
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 SAMPLE = """\
 # HELP vllm:prefix_cache_queries_total Prefix cache queries, in terms of number of queried tokens.
@@ -35,3 +48,53 @@ def test_diff_gives_per_run_hit_rate():
 def test_diff_handles_missing_scrape_and_no_traffic():
     assert diff(None, {"prefix_cache_queries": 1.0}) is None
     assert diff({}, {})["prefix_cache_hit_rate"] is None
+
+
+def test_kv_usage_takes_max_over_engines():
+    text = ('vllm:kv_cache_usage_perc{engine="0"} 0.25\n'
+            'vllm:kv_cache_usage_perc{engine="1"} 0.75\n')
+    assert parse_prometheus(text) == {"kv_cache_usage": 0.75}
+
+
+def test_summarize_samples_peak_and_mean():
+    samples = [{"t_s": 0.0, "requests_waiting": 0.0, "kv_cache_usage": 0.1},
+               {"t_s": 1.0, "requests_waiting": 4.0, "kv_cache_usage": 0.5},
+               {"t_s": 2.0, "requests_waiting": 2.0, "kv_cache_usage": None}]
+    s = summarize_samples(samples, 1.0)
+    assert s["samples"] == 3
+    assert s["requests_waiting"] == {"peak": 4.0, "mean": 2.0}
+    assert s["kv_cache_usage"] == {"peak": 0.5, "mean": 0.3}  # None sample skipped
+    assert summarize_samples([], 1.0) is None
+
+
+def test_sampler_polls_during_run():
+    # A stub /metrics whose queue grows on every scrape; poll at 50 ms for ~0.3 s.
+    async def go():
+        calls = {"n": 0}
+
+        async def metrics(_req):
+            calls["n"] += 1
+            return web.Response(text=f'vllm:num_requests_waiting{{engine="0"}} {calls["n"]}\n'
+                                     'vllm:kv_cache_usage_perc{engine="0"} 0.5\n')
+
+        app = web.Application()
+        app.router.add_get("/metrics", metrics)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        port = _free_port()
+        await web.TCPSite(runner, "127.0.0.1", port).start()
+        try:
+            stop = asyncio.Event()
+            async with aiohttp.ClientSession() as session:
+                task = asyncio.create_task(
+                    sample(session, f"http://127.0.0.1:{port}", 0.05, stop, time.monotonic()))
+                await asyncio.sleep(0.3)
+                stop.set()
+                return await task
+        finally:
+            await runner.cleanup()
+
+    samples = asyncio.run(go())
+    assert 3 <= len(samples) <= 8
+    assert [s["requests_waiting"] for s in samples] == list(range(1, len(samples) + 1))
+    assert all(s["kv_cache_usage"] == 0.5 for s in samples)
