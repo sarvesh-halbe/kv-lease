@@ -1,0 +1,8 @@
+{
+  "name": "smoke-0.5b",
+  "model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "port": 8000,
+  "gpu_memory_utilization": 0.5,
+  "num_gpu_blocks": null,
+  "workload": "configs/smoke.json"
+}

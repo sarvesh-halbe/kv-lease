@@ -1,0 +1,187 @@
+"""Launch vLLM from a run config, and record what it actually set up.
+
+A run config is a small JSON file naming the server settings and the workload:
+
+    {
+      "name": "smoke-0.5b",
+      "model": "Qwen/Qwen2.5-0.5B-Instruct",
+      "port": 8000,
+      "gpu_memory_utilization": 0.5,
+      "num_gpu_blocks": null,          # optional; null lets vLLM size the KV cache
+      "workload": "configs/smoke.json"
+    }
+
+The server is started in dev mode (VLLM_SERVER_DEV_MODE=1) so that
+POST /reset_prefix_cache exists, and in the background with its log in
+results/. Once it is healthy, we read the KV cache size from the startup log
+("GPU KV cache size: N tokens") and divide by the block size to get the block
+count. A state file, results/server-<port>.json, records the settings, the
+command, the log path and the KV numbers, so run.py can check that the
+server it talks to matches the config.
+
+Run from the repo root with the venv active (it supplies vllm and CUDA_HOME):
+
+    python -m kvlease.bench.serve configs/runs/smoke-0.5b.json          # start
+    python -m kvlease.bench.serve configs/runs/smoke-0.5b.json --stop   # stop
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+RESULTS = Path("results")
+REQUIRED = ("name", "model", "port", "gpu_memory_utilization", "workload")
+# The keys that define the server. A running server must match these exactly.
+SERVER_KEYS = ("model", "port", "gpu_memory_utilization", "num_gpu_blocks")
+
+
+def load_run_config(path: str | Path) -> dict:
+    cfg = json.loads(Path(path).read_text())
+    missing = [k for k in REQUIRED if k not in cfg]
+    if missing:
+        raise ValueError(f"{path}: missing {', '.join(missing)}")
+    cfg.setdefault("num_gpu_blocks", None)
+    return cfg
+
+
+def server_settings(cfg: dict) -> dict:
+    return {k: cfg[k] for k in SERVER_KEYS}
+
+
+def build_command(cfg: dict) -> list[str]:
+    # Use the vllm next to this Python, so the venv's copy runs even without PATH set.
+    exe = Path(sys.executable).parent / "vllm"
+    cmd = [str(exe) if exe.exists() else "vllm", "serve", cfg["model"],
+           "--port", str(cfg["port"]),
+           "--gpu-memory-utilization", str(cfg["gpu_memory_utilization"])]
+    if cfg.get("num_gpu_blocks") is not None:
+        cmd += ["--num-gpu-blocks-override", str(cfg["num_gpu_blocks"])]
+    return cmd
+
+
+def parse_kv_cache_tokens(log_text: str) -> int | None:
+    """KV cache size in tokens from the startup log (the last one, if restarted)."""
+    found = re.findall(r"GPU KV cache size: ([\d,]+) tokens", log_text)
+    return int(found[-1].replace(",", "")) if found else None
+
+
+def parse_cache_config(metrics_text: str) -> dict[str, str]:
+    """Labels of vllm:cache_config_info, e.g. block_size and num_gpu_blocks."""
+    for line in metrics_text.splitlines():
+        if line.startswith("vllm:cache_config_info{"):
+            return dict(re.findall(r'(\w+)="([^"]*)"', line.split("}", 1)[0]))
+    return {}
+
+
+def state_path(port: int) -> Path:
+    return RESULTS / f"server-{port}.json"
+
+
+def read_state(port: int) -> dict | None:
+    p = state_path(port)
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def _get(url: str, timeout: float = 5) -> tuple[int, str]:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+    except (urllib.error.URLError, OSError):
+        return 0, ""
+
+
+def kv_cache_info(log_path: Path, url: str) -> dict:
+    tokens = parse_kv_cache_tokens(log_path.read_text(errors="replace"))
+    cc = parse_cache_config(_get(f"{url}/metrics")[1])
+    block_size = int(cc["block_size"]) if cc.get("block_size", "").isdigit() else None
+    return {
+        "kv_cache_tokens": tokens,
+        "block_size": block_size,
+        "kv_blocks": tokens // block_size if tokens and block_size else None,
+        # vLLM's own count, as a cross-check of the log-derived one.
+        "num_gpu_blocks_reported": int(cc["num_gpu_blocks"]) if cc.get("num_gpu_blocks", "").isdigit() else None,
+    }
+
+
+def launch(cfg: dict, timeout_s: float = 900) -> dict:
+    url = f"http://localhost:{cfg['port']}"
+    if _get(f"{url}/health")[0]:
+        raise RuntimeError(f"something is already serving on port {cfg['port']}; stop it first")
+    RESULTS.mkdir(exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    log_path = RESULTS / f"server-{cfg['port']}-{stamp}.log"
+    cmd = build_command(cfg)
+    env = {**os.environ, "VLLM_SERVER_DEV_MODE": "1"}
+    with log_path.open("w") as log:
+        # Own session, so the server outlives this script and --stop can kill its whole group.
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    print(f"started pid {proc.pid}, log {log_path}")
+    print("  " + " ".join(cmd))
+
+    deadline = time.monotonic() + timeout_s
+    while _get(f"{url}/health")[0] != 200:
+        if proc.poll() is not None:
+            tail = "".join(log_path.read_text(errors="replace").splitlines(True)[-20:])
+            raise RuntimeError(f"vLLM exited with code {proc.returncode}; last log lines:\n{tail}")
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"vLLM not healthy after {timeout_s:.0f} s; see {log_path}")
+        time.sleep(2)
+
+    state = {
+        "pid": proc.pid, "cmd": cmd, "env": {"VLLM_SERVER_DEV_MODE": "1"},
+        "server": server_settings(cfg), "log": str(log_path),
+        "started": datetime.now().isoformat(timespec="seconds"),
+        "kv_cache": kv_cache_info(log_path, url),
+    }
+    state_path(cfg["port"]).write_text(json.dumps(state, indent=2) + "\n")
+    return state
+
+
+def stop(port: int, timeout_s: float = 60) -> None:
+    state = read_state(port)
+    if state is None:
+        raise RuntimeError(f"no {state_path(port)}; this script did not start the server on {port}")
+    pid = state["pid"]
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode()
+    except FileNotFoundError:
+        cmdline = ""
+    if "vllm" in cmdline:  # don't kill an unrelated process that reused the pid
+        os.killpg(pid, signal.SIGTERM)
+        deadline = time.monotonic() + timeout_s
+        while Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
+            time.sleep(1)
+        if Path(f"/proc/{pid}").exists():
+            os.killpg(pid, signal.SIGKILL)
+    state_path(port).unlink()
+    print(f"stopped pid {pid}")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("config")
+    p.add_argument("--stop", action="store_true")
+    a = p.parse_args()
+    cfg = load_run_config(a.config)
+    if a.stop:
+        stop(cfg["port"])
+        return
+    state = launch(cfg)
+    print(json.dumps({"server": state["server"], "kv_cache": state["kv_cache"]}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

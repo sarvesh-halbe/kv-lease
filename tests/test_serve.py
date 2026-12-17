@@ -1,0 +1,49 @@
+"""Run config -> vLLM command, and reading the KV cache size back."""
+
+import json
+
+import pytest
+
+from kvlease.bench.serve import (build_command, load_run_config, parse_cache_config,
+                                 parse_kv_cache_tokens)
+
+CFG = {"name": "t", "model": "m", "port": 8000, "gpu_memory_utilization": 0.5,
+       "num_gpu_blocks": None, "workload": "w.json"}
+
+
+def test_command_passes_memory_and_omits_blocks_when_unset():
+    cmd = build_command(CFG)
+    assert cmd[1:3] == ["serve", "m"]
+    assert cmd[cmd.index("--gpu-memory-utilization") + 1] == "0.5"
+    assert cmd[cmd.index("--port") + 1] == "8000"
+    assert "--num-gpu-blocks-override" not in cmd
+
+
+def test_command_passes_block_override():
+    cmd = build_command({**CFG, "num_gpu_blocks": 2000})
+    assert cmd[cmd.index("--num-gpu-blocks-override") + 1] == "2000"
+
+
+def test_config_requires_keys_and_defaults_blocks(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({k: v for k, v in CFG.items() if k != "num_gpu_blocks"}))
+    assert load_run_config(p)["num_gpu_blocks"] is None
+    p.write_text(json.dumps({"name": "t"}))
+    with pytest.raises(ValueError, match="missing"):
+        load_run_config(p)
+
+
+def test_parse_kv_cache_tokens_takes_last_startup():
+    log = ("(EngineCore pid=1) INFO [kv_cache_utils.py:2464] GPU KV cache size: 352,016 tokens, "
+           "Maximum concurrency for 32,768 tokens per request: 10.74x\n"
+           "... restarted ...\n"
+           "(EngineCore pid=2) INFO [kv_cache_utils.py:2464] GPU KV cache size: 32,000 tokens, ...\n")
+    assert parse_kv_cache_tokens(log) == 32000
+    assert parse_kv_cache_tokens("no such line") is None
+
+
+def test_parse_cache_config_labels():
+    text = ('# HELP vllm:cache_config_info x\n'
+            'vllm:cache_config_info{block_size="16",engine="0",num_gpu_blocks="22001"} 1.0\n')
+    cc = parse_cache_config(text)
+    assert cc["block_size"] == "16" and cc["num_gpu_blocks"] == "22001"
