@@ -7,6 +7,9 @@ Before replaying, this:
      which serve.py turns on), retrying while blocks are still held,
   3. picks a fresh random seed unless --seed is given, and warns if that
      seed was already used with this workload in results/.
+Afterwards it warns if more than FIRST_TURN_WARN of first-turn prompt tokens
+hit the prefix cache: those prompts are new, so a high rate means the cache
+was not really clean (or prompts repeat across jobs).
 
 The seed changes the filler text, so two runs never send the same prompts.
 Together with the reset, a run's cache hits can only come from its own traffic.
@@ -25,14 +28,18 @@ import asyncio
 import json
 import secrets
 import sys
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
 import aiohttp
 
+from kvlease.bench.metrics import first_turn_hit_rate
 from kvlease.bench.replay import print_server_metrics, replay
 from kvlease.bench.serve import RESULTS, load_run_config, read_state, server_settings
 from kvlease.bench.workload import load_jobs
+
+FIRST_TURN_WARN = 0.05
 
 
 async def reset_prefix_cache(url: str, attempts: int = 10, wait_s: float = 1.0) -> None:
@@ -96,11 +103,12 @@ def main() -> None:
     started = datetime.now().isoformat(timespec="seconds")
     recs, server = asyncio.run(replay(load_jobs(cfg["workload"]), url, cfg["model"], a.out,
                                        seed=seed, sample_interval_s=a.sample_interval))
+    first = first_turn_hit_rate([asdict(r) for r in recs])
     run = {
         "record": "run", "name": cfg["name"], "config": a.config, "workload": cfg["workload"],
         "seed": seed, "started": started, "prefix_cache_reset": True,
         "server": state["server"], "server_cmd": state["cmd"], "server_env": state["env"],
-        "kv_cache": state["kv_cache"],
+        "kv_cache": state["kv_cache"], "first_turn_prefix_hit_rate": first,
     }
     with open(a.out, "a") as f:
         f.write(json.dumps(run) + "\n")
@@ -111,6 +119,14 @@ def main() -> None:
           f"gpu_memory_utilization {cfg['gpu_memory_utilization']}, "
           f"KV blocks {kv['kv_blocks']} (vLLM reports {kv['num_gpu_blocks_reported']})")
     print_server_metrics(server)
+    if first is None:
+        print("WARNING: server reported no cached_tokens; can't check first-turn hits "
+              "(was it started with --enable-prompt-tokens-details?)", file=sys.stderr)
+    elif first > FIRST_TURN_WARN:
+        print(f"WARNING: first-turn prefix hit rate {first:.1%} is above {FIRST_TURN_WARN:.0%}; "
+              f"the cache was probably not clean, so this run's hit rate is inflated", file=sys.stderr)
+    else:
+        print(f"first-turn prefix hit rate {first:.1%} (clean cache)")
 
 
 if __name__ == "__main__":

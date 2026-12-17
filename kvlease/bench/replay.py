@@ -65,6 +65,8 @@ class TurnRecord:
     requested_output_tokens: int
     tool_seconds: float
     error: str | None = None
+    # Prompt tokens served from the prefix cache (vLLM, with --enable-prompt-tokens-details).
+    cached_tokens: int | None = None
 
 
 async def _one_request(
@@ -152,6 +154,7 @@ async def run_job(
             if usage:
                 rec.prompt_tokens = usage.get("prompt_tokens")
                 rec.completion_tokens = usage.get("completion_tokens")
+                rec.cached_tokens = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
         except Exception as e:  # record and stop this job; one failure shouldn't kill the run
             rec.error = repr(e)[:300]
             records.append(rec)

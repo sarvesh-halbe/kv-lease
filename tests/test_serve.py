@@ -47,3 +47,7 @@ def test_parse_cache_config_labels():
             'vllm:cache_config_info{block_size="16",engine="0",num_gpu_blocks="22001"} 1.0\n')
     cc = parse_cache_config(text)
     assert cc["block_size"] == "16" and cc["num_gpu_blocks"] == "22001"
+
+
+def test_command_asks_for_cached_token_counts():
+    assert "--enable-prompt-tokens-details" in build_command(CFG)

@@ -64,7 +64,9 @@ def build_command(cfg: dict) -> list[str]:
     exe = Path(sys.executable).parent / "vllm"
     cmd = [str(exe) if exe.exists() else "vllm", "serve", cfg["model"],
            "--port", str(cfg["port"]),
-           "--gpu-memory-utilization", str(cfg["gpu_memory_utilization"])]
+           "--gpu-memory-utilization", str(cfg["gpu_memory_utilization"]),
+           # Puts cached_tokens in each response's usage, so we can see hits per turn.
+           "--enable-prompt-tokens-details"]
     if cfg.get("num_gpu_blocks") is not None:
         cmd += ["--num-gpu-blocks-override", str(cfg["num_gpu_blocks"])]
     return cmd

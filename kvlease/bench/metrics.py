@@ -33,6 +33,20 @@ def percentile(xs: list[float], p: float) -> float:
     return s[k]
 
 
+def first_turn_hit_rate(rows: list[dict]) -> float | None:
+    """Share of first-turn prompt tokens served from the prefix cache.
+
+    A job's first turn has never been seen before, so after a cache reset with
+    a fresh seed this should be near zero (only the shared system prompt can
+    hit). A high value means the cache was not clean. None if the server did
+    not report cached tokens.
+    """
+    first = [r for r in rows if r["turn"] == 0 and r.get("cached_tokens") is not None and r["prompt_tokens"]]
+    if not first:
+        return None
+    return sum(r["cached_tokens"] for r in first) / sum(r["prompt_tokens"] for r in first)
+
+
 def summarize(path: str | Path) -> dict:
     lines = [json.loads(l) for l in Path(path).read_text().splitlines() if l.strip()]
     rows = [r for r in lines if "record" not in r]  # turn records
@@ -70,6 +84,7 @@ def summarize(path: str | Path) -> dict:
         "jobs": len(by_job), "completed": len(jct), "failed": failed, "turns": len(rows),
         "jct_s": stats(jct), "serving_s_per_job": stats(serving), "ttft_s": stats(ttft),
         "throughput_jobs_per_s": len(jct) / span if span and span > 0 else float("nan"),
+        "first_turn_prefix_hit_rate": first_turn_hit_rate(rows),
         "server": None if server is None or "delta" not in server else {
             **server["delta"], "prefix_cache_hit_rate": server["prefix_cache_hit_rate"],
             "during": server.get("during")},

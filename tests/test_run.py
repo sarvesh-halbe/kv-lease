@@ -61,3 +61,12 @@ def test_used_seeds_reads_run_records(tmp_path):
     (tmp_path / "b.jsonl").write_text(
         json.dumps({"record": "run", "workload": "other.json", "seed": 9}) + "\n")
     assert used_seeds("configs/smoke.json", tmp_path) == {7}
+
+
+def test_first_turn_hit_rate_only_counts_first_turns():
+    from kvlease.bench.metrics import first_turn_hit_rate
+    rows = [{"turn": 0, "prompt_tokens": 1000, "cached_tokens": 16},
+            {"turn": 0, "prompt_tokens": 1000, "cached_tokens": 0},
+            {"turn": 1, "prompt_tokens": 1500, "cached_tokens": 1400}]  # later turns ignored
+    assert first_turn_hit_rate(rows) == 16 / 2000
+    assert first_turn_hit_rate([{"turn": 0, "prompt_tokens": 10, "cached_tokens": None}]) is None
