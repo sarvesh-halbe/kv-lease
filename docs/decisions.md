@@ -28,3 +28,5 @@ One line per decision, with the reason. Newest at the bottom.
 - Warn if more than 5% of first-turn prompt tokens hit the cache: first turns are new, so a higher rate means the cache was not clean.
 - Get per-request cached tokens with `--enable-prompt-tokens-details`: the first-turn check needs hits per request, not per server.
 - Record the KV block count from the startup log (tokens divided by block size), cross-checked against vLLM's reported count: cache capacity varies between launches even at the same memory setting.
+- Run the 8B model as a 4-bit AWQ checkpoint: fp16 weights alone (about 16 GB) do not fit on the 12 GB card.
+- Cap `max_model_len` at 8192 for the 8B run: the full 131k context needs more KV cache than the card has, and the smoke trace's longest conversation is under 4k tokens.
