@@ -1,0 +1,30 @@
+# Design decisions
+
+One line per decision, with the reason. Newest at the bottom.
+
+- Replay each agent job as its own asyncio task: many agents must be in flight at once, as on a shared deployment.
+- No client-side connection cap: queueing must happen in the server, where we measure it, not in the client.
+- Append the model's actual answer to the conversation: the next prompt then starts with exactly the tokens the server may still have cached.
+- Start each job's filler text with a unique job and turn tag: jobs never share a prefix by accident and inflate hit rates.
+- Force exact output lengths with `ignore_eos` and `min_tokens`, at temperature 0: output length follows the trace, not the model's choice to stop.
+- Send the job id as `user` and `X-Session-Id`: a session-aware router can later group an agent's turns.
+- Job completion time, including tool time, is the main metric: that is what an agent's user waits for.
+- Also report serving time (job time minus tool time) and TTFT including queueing: they isolate what the server is responsible for.
+- Nearest-rank percentiles: simple and well defined for the small samples of smoke runs.
+- A fake OpenAI-compatible server as a test double: the replayer's timing and concurrency can be tested without a GPU.
+- Pin nvcc to CUDA 13.0 in `constraints.txt` and set `CUDA_HOME` in the venv: FlashInfer's JIT fails when nvcc is newer than torch's CUDA runtime.
+- Smoke-test on Qwen2.5-0.5B-Instruct: it loads fast and leaves GPU memory free while the harness is being built.
+- Per-run prefix hit rate from `/metrics` counter differences, not the logged rate: the logged rate covers recent requests across runs.
+- Prefix-cache hits are counted in tokens: that is how vLLM's counters count them, and it weights long prompts properly.
+- Sample the waiting-request and KV-usage gauges about once a second: a gauge read only before and after misses what happened during the run.
+- Keep the raw gauge samples in the results file: they are small and allow plotting over time later.
+- Combine KV usage across engines with max, other metrics with sum: summing fractions is meaningless.
+- One JSONL results file per run, with extra lines tagged by a `record` key: turn records, server metrics and run settings stay together, and old readers can skip the extras.
+- Server settings live in run configs separate from workload traces: the same trace can be replayed against different servers.
+- Launch vLLM from the run config with our own script and record a state file: a run can check that the server matches its config.
+- Start vLLM in dev mode: `POST /reset_prefix_cache` only exists there.
+- Reset the prefix cache before every run, retrying while blocks are held: hits must come only from the run's own traffic.
+- Use a fresh random seed per run and warn on reuse: identical prompts would hit cache entries left by earlier runs.
+- Warn if more than 5% of first-turn prompt tokens hit the cache: first turns are new, so a higher rate means the cache was not clean.
+- Get per-request cached tokens with `--enable-prompt-tokens-details`: the first-turn check needs hits per request, not per server.
+- Record the KV block count from the startup log (tokens divided by block size), cross-checked against vLLM's reported count: cache capacity varies between launches even at the same memory setting.
