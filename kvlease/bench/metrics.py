@@ -34,7 +34,9 @@ def percentile(xs: list[float], p: float) -> float:
 
 
 def summarize(path: str | Path) -> dict:
-    rows = [json.loads(l) for l in Path(path).read_text().splitlines() if l.strip()]
+    lines = [json.loads(l) for l in Path(path).read_text().splitlines() if l.strip()]
+    rows = [r for r in lines if "record" not in r]  # turn records
+    server = next((r for r in lines if r.get("record") == "server_metrics"), None)
     by_job: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         by_job[r["job_id"]].append(r)
@@ -67,6 +69,8 @@ def summarize(path: str | Path) -> dict:
         "jobs": len(by_job), "completed": len(jct), "failed": failed, "turns": len(rows),
         "jct_s": stats(jct), "serving_s_per_job": stats(serving), "ttft_s": stats(ttft),
         "throughput_jobs_per_s": len(jct) / span if span and span > 0 else float("nan"),
+        "server": None if server is None or "delta" not in server else {
+            **server["delta"], "prefix_cache_hit_rate": server["prefix_cache_hit_rate"]},
     }
 
 

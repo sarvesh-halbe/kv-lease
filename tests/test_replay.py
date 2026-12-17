@@ -36,7 +36,7 @@ async def _run(jobs, tmp_path, max_concurrent):
     await web.TCPSite(runner, "127.0.0.1", port).start()
     try:
         out = tmp_path / "run.jsonl"
-        recs = await replay(jobs, f"http://127.0.0.1:{port}", "fake-model", out)
+        recs, _ = await replay(jobs, f"http://127.0.0.1:{port}", "fake-model", out)
     finally:
         await runner.cleanup()
     return recs, out
@@ -64,6 +64,8 @@ def test_turns_recorded_in_order_with_tool_gaps(tmp_path):
 
     s = summarize(out)
     assert s["completed"] == 5 and s["failed"] == 0
+    assert s["turns"] == len(recs)  # the server_metrics line is not counted as a turn
+    assert s["server"] is None      # the fake server has no /metrics
 
 
 def test_single_slot_server_causes_queueing(tmp_path):

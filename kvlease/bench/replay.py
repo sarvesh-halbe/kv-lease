@@ -33,6 +33,7 @@ from pathlib import Path
 
 import aiohttp
 
+from kvlease.bench import server_metrics
 from kvlease.bench.workload import Job, load_jobs, synthetic_jobs
 
 # A small word list used to build filler text. With Llama tokenizers most of
@@ -164,21 +165,27 @@ async def run_job(
 async def replay(
     jobs: list[Job], url: str, model: str, out_path: str | Path, seed: int = 0,
     timeout_s: float = 3600,
-) -> list[TurnRecord]:
+) -> tuple[list[TurnRecord], dict | None]:
+    """Run the jobs. Returns (turn records, server-metrics diff or None)."""
     records: list[TurnRecord] = []
     timeout = aiohttp.ClientTimeout(total=timeout_s)
     # limit=0: no client-side cap on open connections, so the client never
     # becomes the queue. Queueing must happen in the server, where we measure it.
     connector = aiohttp.TCPConnector(limit=0)
     async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+        before = await server_metrics.scrape(session, url)
         t0 = time.monotonic()
         await asyncio.gather(*(run_job(j, session, url, model, t0, records, seed) for j in jobs))
+        after = await server_metrics.scrape(session, url)
+    server = server_metrics.diff(before, after)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w") as f:
         for r in sorted(records, key=lambda r: (r.job_id, r.turn)):
             f.write(json.dumps(asdict(r)) + "\n")
-    return records
+        # One last line, marked by "record", holds the server-side diff for the whole run.
+        f.write(json.dumps({"record": "server_metrics", **(server or {"error": "no /metrics"})}) + "\n")
+    return records, server
 
 
 def main() -> None:
@@ -192,9 +199,17 @@ def main() -> None:
     p.add_argument("--out", default="results/run.jsonl")
     a = p.parse_args()
     jobs = load_jobs(a.workload) if a.workload else synthetic_jobs(a.synthetic_jobs, a.jobs_per_second, seed=a.seed)
-    recs = asyncio.run(replay(jobs, a.url, a.model, a.out, seed=a.seed))
+    recs, server = asyncio.run(replay(jobs, a.url, a.model, a.out, seed=a.seed))
     errors = sum(r.error is not None for r in recs)
     print(f"wrote {len(recs)} turn records for {len(jobs)} jobs to {a.out} ({errors} errors)")
+    if server is None:
+        print("server metrics: none (no /metrics at this URL)")
+    else:
+        d, rate = server["delta"], server["prefix_cache_hit_rate"]
+        print(f"server metrics this run: prefix-cache hits {d['prefix_cache_hits']:.0f}"
+              f" / queries {d['prefix_cache_queries']:.0f} tokens"
+              f" (hit rate {'n/a' if rate is None else f'{rate:.1%}'}),"
+              f" preemptions {d['preemptions']:.0f}, waiting delta {d['requests_waiting']:+.0f}")
 
 
 if __name__ == "__main__":
