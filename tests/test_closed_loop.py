@@ -1,4 +1,4 @@
-"""Closed-loop replay: each agent runs its own jobs back to back, never more than N in flight."""
+"""Closed-loop replay: N agents pull jobs from one shared queue, never more than N in flight."""
 
 import asyncio
 import json
@@ -8,6 +8,7 @@ import pytest
 from aiohttp import web
 
 from kvlease.bench.fake_server import make_app
+from kvlease.bench.metrics import summarize
 from kvlease.bench.replay import replay
 from kvlease.bench.workload import Job, Turn, Workload, load_workload, save_workload
 
@@ -18,9 +19,10 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _jobs(n):
-    # Two turns each, with a short tool pause; arrival_s is deliberately late to prove it's ignored.
-    return [Job(f"job-{i:04d}", 99.0, [Turn(20, 5, 0.02), Turn(10, 5, 0.0)]) for i in range(n)]
+def _jobs(n, slow=()):
+    # Two turns each. Jobs in `slow` decode far longer. arrival_s is deliberately late to prove it's ignored.
+    return [Job(f"job-{i:04d}", 99.0, [Turn(20, 80 if i in slow else 5, 0.01), Turn(10, 5, 0.0)])
+            for i in range(n)]
 
 
 async def _run(jobs, agents, tmp_path):
@@ -36,50 +38,68 @@ async def _run(jobs, agents, tmp_path):
     return recs
 
 
-def test_agents_run_their_jobs_back_to_back(tmp_path):
-    jobs = _jobs(6)
-    agents = [["job-0000", "job-0002", "job-0004"], ["job-0001", "job-0003", "job-0005"]]
-    recs = asyncio.run(_run(jobs, agents, tmp_path))
-
-    assert all(r.error is None for r in recs) and len(recs) == 12
+def _spans(recs):
     spans = {}
     for r in recs:
-        s = spans.setdefault(r.job_id, [r.agent, float("inf"), 0.0])
-        s[1], s[2] = min(s[1], r.ready_s), max(s[2], r.done_s)
-    for a, ids in enumerate(agents):
-        assert all(spans[j][0] == a for j in ids)
-        # Each job starts right after the agent's previous job ends (no arrival wait, no gap).
-        for prev, cur in zip(ids, ids[1:]):
-            assert spans[prev][2] <= spans[cur][1] < spans[prev][2] + 0.05
-    assert spans["job-0000"][1] < 1.0  # arrival_s=99 was ignored
-    # Never more than 2 jobs in flight.
-    events = sorted([(s[1], 1) for s in spans.values()] + [(s[2], -1) for s in spans.values()],
-                    key=lambda e: (e[0], e[1]))
-    level = peak = 0
-    for _, d in events:
-        level += d
-        peak = max(peak, level)
-    assert peak == 2
+        s = spans.setdefault(r.job_id, {"agent": r.agent, "start": float("inf"), "end": 0.0})
+        s["start"], s["end"] = min(s["start"], r.ready_s), max(s["end"], r.done_s)
+    return spans
 
-    from kvlease.bench.metrics import summarize
-    agents_in_flight = summarize(tmp_path / "r.jsonl")["in_flight_agents"]
-    assert agents_in_flight["peak"] == 2 and 1.5 < agents_in_flight["mean"] <= 2.0
+
+def test_agents_pull_from_shared_queue(tmp_path):
+    # job-0000 is slow, so agent 0 is busy with it while agent 1 works through the rest of the queue.
+    jobs = _jobs(6, slow={0})
+    recs = asyncio.run(_run(jobs, 2, tmp_path))
+
+    assert all(r.error is None for r in recs) and len(recs) == 12
+    spans = _spans(recs)
+    assert sorted(spans) == [j.job_id for j in jobs]  # every job ran exactly once
+    assert spans["job-0000"]["start"] < 1.0           # arrival_s=99 was ignored
+
+    # Jobs leave the queue in order.
+    starts = [spans[j.job_id]["start"] for j in jobs]
+    assert starts == sorted(starts)
+
+    # Whoever finishes first takes the next job: the fast agent does most of the work.
+    by_agent = {}
+    for jid, s in spans.items():
+        by_agent.setdefault(s["agent"], []).append(jid)
+    assert set(by_agent) == {0, 1}
+    assert len(by_agent[spans["job-0000"]["agent"]]) < len(by_agent[1 - spans["job-0000"]["agent"]])
+
+    # Each agent's jobs run back to back, with no gap.
+    for ids in by_agent.values():
+        ids.sort(key=lambda j: spans[j]["start"])
+        for prev, cur in zip(ids, ids[1:]):
+            assert spans[prev]["end"] <= spans[cur]["start"] < spans[prev]["end"] + 0.05
+
+    assert summarize(tmp_path / "r.jsonl")["in_flight_agents"]["peak"] == 2
+
+
+def test_more_agents_than_jobs(tmp_path):
+    recs = asyncio.run(_run(_jobs(2), 5, tmp_path))
+    assert len({r.job_id for r in recs}) == 2 and all(r.error is None for r in recs)
 
 
 def test_workload_roundtrip_and_validation(tmp_path):
     jobs = _jobs(4)
-    w = Workload(jobs=jobs, agents=[["job-0000", "job-0001"], ["job-0002", "job-0003"]],
-                 meta={"arrival": {"mode": "closed_loop", "agents": 2, "jobs_per_agent": 2},
-                       "generator": {"seed": 3}})
+    w = Workload(jobs=jobs, agents=2, meta={"arrival": {"mode": "closed_loop", "agents": 2},
+                                            "generator": {"seed": 3}})
     p = tmp_path / "w.json"
     save_workload(w, p)
     back = load_workload(p)
-    assert back.agents == w.agents and back.jobs == jobs and back.meta["generator"] == {"seed": 3}
+    assert back.agents == 2 and back.jobs == jobs and back.meta["generator"] == {"seed": 3}
 
     raw = json.loads(p.read_text())
-    raw["agents"] = [["job-0000"], ["job-0002", "job-0003"]]  # job-0001 never runs
+    raw["arrival"]["agents"] = 0
     p.write_text(json.dumps(raw))
-    with pytest.raises(ValueError, match="exactly once"):
+    with pytest.raises(ValueError, match="agents >= 1"):
+        load_workload(p)
+
+    raw["arrival"]["agents"] = 2
+    raw["jobs"][1]["job_id"] = raw["jobs"][0]["job_id"]
+    p.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="unique"):
         load_workload(p)
 
 

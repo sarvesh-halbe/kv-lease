@@ -1,6 +1,4 @@
-"""N-agent workloads: same jobs for every N, even split, sizes copied from the trace, settings recorded."""
-
-import pytest
+"""N-agent workloads: same jobs in the same queue order for every N, sizes copied from the trace."""
 
 from kvlease.bench.make_agents import make_workload, sizes_from_trace
 from kvlease.bench.workload import Job, Turn, load_workload, save_workload
@@ -18,16 +16,15 @@ def test_sizes_copy_trace_ranges():
     }
 
 
-def test_every_n_gets_the_same_jobs_split_evenly(tmp_path):
+def test_every_n_gets_the_same_queue(tmp_path):
     sizes = sizes_from_trace(TRACE)
-    ws = {n: make_workload(48, n, seed=5, sizes=sizes, like="t.json") for n in (4, 8, 12, 16)}
-    for n, w in ws.items():
-        assert w.jobs == ws[4].jobs  # identical total work
-        assert len(w.agents) == n and all(len(a) == 48 // n for a in w.agents)
-        assert sorted(j for a in w.agents for j in a) == sorted(j.job_id for j in w.jobs)
-        assert w.agents[1][:2] == ["job-0001", f"job-{1 + n:04d}"]  # round robin
-        assert w.meta["arrival"] == {"mode": "closed_loop", "agents": n, "jobs_per_agent": 48 // n,
+    ws = {n: make_workload(48, n, seed=5, sizes=sizes, like="t.json") for n in (4, 8, 12, 16, 5)}
+    for n, w in ws.items():  # 5 does not divide 48, which is fine with a shared queue
+        assert w.jobs == ws[4].jobs  # same jobs, same order: identical total work
+        assert w.agents == n
+        assert w.meta["arrival"] == {"mode": "closed_loop", "agents": n, "queue": "shared, in job order",
                                      "start": "all agents start at t=0"}
+    assert [j.job_id for j in ws[4].jobs] == [f"job-{i:04d}" for i in range(48)]
     for j in ws[4].jobs:
         lo, hi = sizes["turns_per_job"]
         assert lo <= len(j.turns) <= hi and j.arrival_s == 0.0
@@ -38,11 +35,6 @@ def test_every_n_gets_the_same_jobs_split_evenly(tmp_path):
     p = tmp_path / "agents-8.json"
     save_workload(ws[8], p)
     back = load_workload(p)
-    assert back.agents == ws[8].agents and back.jobs == ws[8].jobs
+    assert back.agents == 8 and back.jobs == ws[8].jobs
     assert back.meta["generator"] == {"script": "python -m kvlease.bench.make_agents", "seed": 5,
                                       "total_jobs": 48, "like": "t.json", **sizes}
-
-
-def test_uneven_split_is_refused():
-    with pytest.raises(ValueError, match="evenly"):
-        make_workload(10, 4, seed=1, sizes=sizes_from_trace(TRACE), like="t.json")

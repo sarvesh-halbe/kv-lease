@@ -18,10 +18,11 @@ synthetic ones. The replayer (replay.py) turns them into HTTP traffic.
 Two arrival modes:
   open loop    each job starts at its own arrival_s, whatever else is running.
                A workload file is then a bare JSON list of jobs.
-  closed loop  N agents each run a fixed, ordered list of jobs, starting the
-               next one as soon as the last finishes, so exactly N jobs are in
-               flight until agents run out of work. The file is then an object:
-               {"arrival": {"mode": "closed_loop", ...}, "agents": [[job ids]],
+  closed loop  all jobs sit in one shared queue, in file order. N agents each
+               take the next job from the queue as soon as their last one
+               finishes, so exactly N jobs are in flight until the queue runs
+               dry. The file is then an object:
+               {"arrival": {"mode": "closed_loop", "agents": N, ...},
                 "jobs": [...], plus any other keys, e.g. "generator" settings}.
 """
 
@@ -55,8 +56,8 @@ class Job:
 @dataclass
 class Workload:
     jobs: list[Job]
-    # None means open loop. Otherwise agents[i] is the ordered list of job ids agent i runs.
-    agents: list[list[str]] | None = None
+    # None means open loop. Otherwise the number of closed-loop agents sharing the job queue.
+    agents: int | None = None
     # Everything else in the file (arrival settings, generator settings), kept as-is.
     meta: dict = field(default_factory=dict)
 
@@ -72,10 +73,12 @@ def load_workload(path: str | Path) -> Workload:
         return Workload(jobs=jobs, meta=meta)
     if mode != "closed_loop":
         raise ValueError(f"{path}: unknown arrival mode {mode!r}")
-    agents = raw["agents"]
-    assigned = [j for a in agents for j in a]
-    if sorted(assigned) != sorted(j.job_id for j in jobs):
-        raise ValueError(f"{path}: agents must run every job exactly once")
+    agents = raw["arrival"].get("agents")
+    if not isinstance(agents, int) or agents < 1:
+        raise ValueError(f"{path}: closed loop needs arrival.agents >= 1, got {agents!r}")
+    ids = [j.job_id for j in jobs]
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"{path}: job ids must be unique")
     return Workload(jobs=jobs, agents=agents, meta=meta)
 
 
@@ -85,7 +88,7 @@ def save_workload(w: Workload, path: str | Path) -> None:
         return
     out = {**w.meta}
     if w.agents is not None:
-        out["agents"] = w.agents
+        out["arrival"] = {**out.get("arrival", {}), "mode": "closed_loop", "agents": w.agents}
     out["jobs"] = [asdict(j) for j in w.jobs]
     Path(path).write_text(json.dumps(out, indent=1) + "\n")
 

@@ -1,8 +1,12 @@
 """Write closed-loop workloads for an N-agent sweep, all from one workload seed.
 
-Every file holds the same --total-jobs jobs (same seed, same sizes), split
-evenly over N agents, so every N does exactly the same total work and only
-the concurrency changes. Agent a runs jobs a, a+N, a+2N, ... in that order.
+Every file holds the same --total-jobs jobs (same seed, same sizes) in the
+same order. The N agents share that one queue, each taking the next job when
+its last one finishes, so every N does exactly the same total work and only
+the concurrency changes.
+
+run.py --agents N calls make_workload directly and saves the result next to
+the results file; this script is for writing workload files by hand.
 
 Job sizes copy a reference trace (default configs/smoke.json): turns per job,
 first-turn input, tool output and output tokens use the trace's min..max, and
@@ -38,22 +42,20 @@ def sizes_from_trace(jobs: list[Job]) -> dict:
 
 
 def make_workload(total_jobs: int, n_agents: int, seed: int, sizes: dict, like: str) -> Workload:
-    if total_jobs % n_agents:
-        raise ValueError(f"{total_jobs} jobs do not split evenly over {n_agents} agents")
+    if n_agents < 1:
+        raise ValueError("need at least one agent")
     # jobs_per_second only sets arrival_s, which closed loop ignores; zero it to avoid confusion.
     jobs = synthetic_jobs(total_jobs, jobs_per_second=1.0, seed=seed,
                           **{k: tuple(v) if isinstance(v, list) else v for k, v in sizes.items()})
     for j in jobs:
         j.arrival_s = 0.0
-    per_agent = total_jobs // n_agents
-    agents = [[jobs[a + i * n_agents].job_id for i in range(per_agent)] for a in range(n_agents)]
     meta = {
         "generator": {"script": "python -m kvlease.bench.make_agents", "seed": seed,
                       "total_jobs": total_jobs, "like": like, **sizes},
-        "arrival": {"mode": "closed_loop", "agents": n_agents, "jobs_per_agent": per_agent,
+        "arrival": {"mode": "closed_loop", "agents": n_agents, "queue": "shared, in job order",
                     "start": "all agents start at t=0"},
     }
-    return Workload(jobs=jobs, agents=agents, meta=meta)
+    return Workload(jobs=jobs, agents=n_agents, meta=meta)
 
 
 def main() -> None:
@@ -69,7 +71,7 @@ def main() -> None:
         w = make_workload(a.total_jobs, n, a.seed, sizes, a.like)
         path = Path(a.out_dir) / f"agents-{n}.json"
         save_workload(w, path)
-        print(f"wrote {path}: {n} agents x {a.total_jobs // n} jobs")
+        print(f"wrote {path}: {n} agents sharing a queue of {a.total_jobs} jobs")
 
 
 if __name__ == "__main__":

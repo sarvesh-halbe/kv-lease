@@ -14,9 +14,9 @@ Appending the model's *actual* answer matters: the next prompt then starts
 with exactly the tokens the server already has in its KV cache, so the server
 can reuse that cache if it kept it.
 
-In closed-loop mode (agents given), each of N agent tasks runs its own list of
-jobs back to back: a job starts the moment the agent's previous job finishes,
-and arrival_s is ignored.
+In closed-loop mode (agents=N), all jobs sit in one shared queue in workload
+order, and each of N agent tasks takes the next job the moment its previous
+job finishes, until the queue is empty. arrival_s is ignored.
 
 The URL can point at the fake server (tests), one vLLM instance, or a router.
 
@@ -32,6 +32,7 @@ import asyncio
 import json
 import random
 import time
+from collections import deque
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -174,23 +175,25 @@ async def run_job(
 
 
 async def run_agent(
-    agent: int, jobs: list[Job], session: aiohttp.ClientSession, url: str, model: str,
+    agent: int, queue: deque[Job], session: aiohttp.ClientSession, url: str, model: str,
     t0: float, records: list[TurnRecord], seed: int,
 ) -> None:
-    """Closed loop: run this agent's jobs one after another, with no gap between them."""
-    for job in jobs:
+    """Closed loop: take the next job from the shared queue as soon as the last one ends."""
+    # Safe without a lock: asyncio is single-threaded, and nothing awaits between check and pop.
+    while queue:
+        job = queue.popleft()
         await run_job(job, session, url, model, t0, records, seed, agent=agent)
 
 
 async def replay(
     jobs: list[Job], url: str, model: str, out_path: str | Path, seed: int = 0,
     timeout_s: float = 3600, sample_interval_s: float = 1.0,
-    agents: list[list[str]] | None = None,
+    agents: int | None = None,
 ) -> tuple[list[TurnRecord], dict | None]:
     """Run the jobs. Returns (turn records, server-metrics diff or None).
 
-    agents=None runs open loop (each job at its arrival_s); otherwise agents[i]
-    is the ordered list of job ids that closed-loop agent i runs.
+    agents=None runs open loop (each job at its arrival_s); agents=N runs N
+    closed-loop agents pulling from one queue of the jobs, in list order.
     """
     records: list[TurnRecord] = []
     timeout = aiohttp.ClientTimeout(total=timeout_s)
@@ -207,9 +210,9 @@ async def replay(
         if agents is None:
             await asyncio.gather(*(run_job(j, session, url, model, t0, records, seed) for j in jobs))
         else:
-            by_id = {j.job_id: j for j in jobs}
-            await asyncio.gather(*(run_agent(i, [by_id[x] for x in ids], session, url, model, t0, records, seed)
-                                   for i, ids in enumerate(agents)))
+            queue = deque(jobs)
+            await asyncio.gather(*(run_agent(i, queue, session, url, model, t0, records, seed)
+                                   for i in range(agents)))
         stop.set()
         samples = await sampler if sampler else []
         after = await server_metrics.scrape(session, url)
