@@ -14,6 +14,15 @@ exactly what the server's KV cache could reuse if it kept it.
 
 This module only *describes* workloads. It loads them from JSON or makes
 synthetic ones. The replayer (replay.py) turns them into HTTP traffic.
+
+Two arrival modes:
+  open loop    each job starts at its own arrival_s, whatever else is running.
+               A workload file is then a bare JSON list of jobs.
+  closed loop  N agents each run a fixed, ordered list of jobs, starting the
+               next one as soon as the last finishes, so exactly N jobs are in
+               flight until agents run out of work. The file is then an object:
+               {"arrival": {"mode": "closed_loop", ...}, "agents": [[job ids]],
+                "jobs": [...], plus any other keys, e.g. "generator" settings}.
 """
 
 from __future__ import annotations
@@ -43,16 +52,55 @@ class Job:
     turns: list[Turn] = field(default_factory=list)
 
 
+@dataclass
+class Workload:
+    jobs: list[Job]
+    # None means open loop. Otherwise agents[i] is the ordered list of job ids agent i runs.
+    agents: list[list[str]] | None = None
+    # Everything else in the file (arrival settings, generator settings), kept as-is.
+    meta: dict = field(default_factory=dict)
+
+
+def load_workload(path: str | Path) -> Workload:
+    raw = json.loads(Path(path).read_text())
+    if isinstance(raw, list):
+        return Workload(jobs=_parse_jobs(raw), meta={"arrival": {"mode": "open_loop"}})
+    jobs = _parse_jobs(raw["jobs"])
+    meta = {k: v for k, v in raw.items() if k not in ("jobs", "agents")}
+    mode = raw.get("arrival", {}).get("mode", "open_loop")
+    if mode == "open_loop":
+        return Workload(jobs=jobs, meta=meta)
+    if mode != "closed_loop":
+        raise ValueError(f"{path}: unknown arrival mode {mode!r}")
+    agents = raw["agents"]
+    assigned = [j for a in agents for j in a]
+    if sorted(assigned) != sorted(j.job_id for j in jobs):
+        raise ValueError(f"{path}: agents must run every job exactly once")
+    return Workload(jobs=jobs, agents=agents, meta=meta)
+
+
+def save_workload(w: Workload, path: str | Path) -> None:
+    if w.agents is None and not w.meta:
+        save_jobs(w.jobs, path)
+        return
+    out = {**w.meta}
+    if w.agents is not None:
+        out["agents"] = w.agents
+    out["jobs"] = [asdict(j) for j in w.jobs]
+    Path(path).write_text(json.dumps(out, indent=1) + "\n")
+
+
+def _parse_jobs(raw: list[dict]) -> list[Job]:
+    return [Job(job_id=j["job_id"], arrival_s=j["arrival_s"], turns=[Turn(**t) for t in j["turns"]])
+            for j in raw]
+
+
 def save_jobs(jobs: list[Job], path: str | Path) -> None:
     Path(path).write_text(json.dumps([asdict(j) for j in jobs], indent=1))
 
 
 def load_jobs(path: str | Path) -> list[Job]:
-    raw = json.loads(Path(path).read_text())
-    return [
-        Job(job_id=j["job_id"], arrival_s=j["arrival_s"], turns=[Turn(**t) for t in j["turns"]])
-        for j in raw
-    ]
+    return load_workload(path).jobs
 
 
 def synthetic_jobs(

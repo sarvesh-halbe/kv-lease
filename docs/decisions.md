@@ -31,3 +31,5 @@ One line per decision, with the reason. Newest at the bottom.
 - Run the 8B model as a 4-bit AWQ checkpoint: fp16 weights alone (about 16 GB) do not fit on the 12 GB card.
 - Cap `max_model_len` at 8192 for the 8B run: the full 131k context needs more KV cache than the card has, and the smoke trace's longest conversation is under 4k tokens.
 - Pin the 8B KV cache to 1,024 blocks (16,384 tokens) with `num_gpu_blocks`: about 6 sessions of about 2.6k tokens each need about 975 blocks, so 1,024 holds them with little room to spare, under the 1,428 that fit at 0.85; a fixed count also keeps runs comparable, since the unpinned count changes with free memory at startup.
+- Closed-loop arrivals for concurrency sweeps, with each agent starting its next job the moment the last finishes: the number of agents in flight is then set by N, not by an arrival rate and job lengths.
+- Each closed-loop agent runs a fixed, ordered list of jobs written in the workload file: the same file always produces the same schedule of work per agent.

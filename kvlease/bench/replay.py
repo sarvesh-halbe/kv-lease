@@ -14,6 +14,10 @@ Appending the model's *actual* answer matters: the next prompt then starts
 with exactly the tokens the server already has in its KV cache, so the server
 can reuse that cache if it kept it.
 
+In closed-loop mode (agents given), each of N agent tasks runs its own list of
+jobs back to back: a job starts the moment the agent's previous job finishes,
+and arrival_s is ignored.
+
 The URL can point at the fake server (tests), one vLLM instance, or a router.
 
 Usage:
@@ -34,7 +38,7 @@ from pathlib import Path
 import aiohttp
 
 from kvlease.bench import server_metrics
-from kvlease.bench.workload import Job, load_jobs, synthetic_jobs
+from kvlease.bench.workload import Job, load_workload, synthetic_jobs
 
 # A small word list used to build filler text. With Llama tokenizers most of
 # these are one token each when preceded by a space, so N words is roughly N
@@ -67,6 +71,8 @@ class TurnRecord:
     error: str | None = None
     # Prompt tokens served from the prefix cache (vLLM, with --enable-prompt-tokens-details).
     cached_tokens: int | None = None
+    # Which closed-loop agent ran this job; None in open loop.
+    agent: int | None = None
 
 
 async def _one_request(
@@ -127,9 +133,11 @@ async def run_job(
     t0: float,
     records: list[TurnRecord],
     seed: int,
+    agent: int | None = None,
 ) -> None:
     rng = random.Random(f"{seed}-{job.job_id}")
-    await asyncio.sleep(max(0.0, t0 + job.arrival_s - time.monotonic()))
+    if agent is None:  # open loop: wait for this job's arrival time
+        await asyncio.sleep(max(0.0, t0 + job.arrival_s - time.monotonic()))
 
     messages: list[dict] = [
         {"role": "system", "content": "You are a software engineering agent."},
@@ -145,7 +153,7 @@ async def run_job(
         rec = TurnRecord(
             job_id=job.job_id, turn=k, num_turns=len(job.turns), ready_s=ready - t0,
             first_token_s=None, done_s=None, prompt_tokens=None, completion_tokens=None,
-            requested_output_tokens=turn.output_tokens, tool_seconds=turn.tool_seconds,
+            requested_output_tokens=turn.output_tokens, tool_seconds=turn.tool_seconds, agent=agent,
         )
         try:
             text, ft, usage = await _one_request(session, url, model, messages, turn.output_tokens, job.job_id)
@@ -165,11 +173,25 @@ async def run_job(
             await asyncio.sleep(turn.tool_seconds)  # the "tool call"
 
 
+async def run_agent(
+    agent: int, jobs: list[Job], session: aiohttp.ClientSession, url: str, model: str,
+    t0: float, records: list[TurnRecord], seed: int,
+) -> None:
+    """Closed loop: run this agent's jobs one after another, with no gap between them."""
+    for job in jobs:
+        await run_job(job, session, url, model, t0, records, seed, agent=agent)
+
+
 async def replay(
     jobs: list[Job], url: str, model: str, out_path: str | Path, seed: int = 0,
     timeout_s: float = 3600, sample_interval_s: float = 1.0,
+    agents: list[list[str]] | None = None,
 ) -> tuple[list[TurnRecord], dict | None]:
-    """Run the jobs. Returns (turn records, server-metrics diff or None)."""
+    """Run the jobs. Returns (turn records, server-metrics diff or None).
+
+    agents=None runs open loop (each job at its arrival_s); otherwise agents[i]
+    is the ordered list of job ids that closed-loop agent i runs.
+    """
     records: list[TurnRecord] = []
     timeout = aiohttp.ClientTimeout(total=timeout_s)
     # limit=0: no client-side cap on open connections, so the client never
@@ -182,7 +204,12 @@ async def replay(
         sampler = None
         if before is not None and sample_interval_s > 0:
             sampler = asyncio.create_task(server_metrics.sample(session, url, sample_interval_s, stop, t0))
-        await asyncio.gather(*(run_job(j, session, url, model, t0, records, seed) for j in jobs))
+        if agents is None:
+            await asyncio.gather(*(run_job(j, session, url, model, t0, records, seed) for j in jobs))
+        else:
+            by_id = {j.job_id: j for j in jobs}
+            await asyncio.gather(*(run_agent(i, [by_id[x] for x in ids], session, url, model, t0, records, seed)
+                                   for i, ids in enumerate(agents)))
         stop.set()
         samples = await sampler if sampler else []
         after = await server_metrics.scrape(session, url)
@@ -224,7 +251,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--url", default="http://localhost:8000")
     p.add_argument("--model", default="fake-model")
-    p.add_argument("--workload", help="JSON file from workload.save_jobs; omit to use --synthetic-jobs")
+    p.add_argument("--workload", help="workload JSON (open or closed loop); omit to use --synthetic-jobs")
     p.add_argument("--synthetic-jobs", type=int, default=10)
     p.add_argument("--jobs-per-second", type=float, default=0.5)
     p.add_argument("--seed", type=int, default=0)
@@ -232,12 +259,17 @@ def main() -> None:
     p.add_argument("--sample-interval", type=float, default=1.0,
                    help="seconds between /metrics polls during the run; 0 turns sampling off")
     a = p.parse_args()
-    jobs = load_jobs(a.workload) if a.workload else synthetic_jobs(a.synthetic_jobs, a.jobs_per_second, seed=a.seed)
+    if a.workload:
+        w = load_workload(a.workload)
+        jobs, agents = w.jobs, w.agents
+    else:
+        jobs, agents = synthetic_jobs(a.synthetic_jobs, a.jobs_per_second, seed=a.seed), None
     recs, server = asyncio.run(replay(jobs, a.url, a.model, a.out, seed=a.seed,
-                                             sample_interval_s=a.sample_interval))
+                                      sample_interval_s=a.sample_interval, agents=agents))
     errors = sum(r.error is not None for r in recs)
     print(f"wrote {len(recs)} turn records for {len(jobs)} jobs to {a.out} ({errors} errors)")
     print_server_metrics(server)
+
 
 if __name__ == "__main__":
     main()
