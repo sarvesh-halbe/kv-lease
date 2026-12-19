@@ -73,7 +73,9 @@ def test_agents_pull_from_shared_queue(tmp_path):
         for prev, cur in zip(ids, ids[1:]):
             assert spans[prev]["end"] <= spans[cur]["start"] < spans[prev]["end"] + 0.05
 
-    assert summarize(tmp_path / "r.jsonl")["in_flight_agents"]["peak"] == 2
+    s = summarize(tmp_path / "r.jsonl")["in_flight_agents"]
+    assert s["peak"] == 2 and s["n"] == 2  # N read from the agent ids
+    assert 0.5 < s["all_in_flight_fraction"] <= 1.0
 
 
 def test_more_agents_than_jobs(tmp_path):

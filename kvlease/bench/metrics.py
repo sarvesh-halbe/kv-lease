@@ -12,7 +12,8 @@ Definitions (all times in seconds):
   throughput = completed jobs / (last finish - first arrival).
   in-flight agents = jobs started and not yet finished (tool pauses included),
       as a peak and a time-weighted mean over the run. In closed loop this
-      should sit at N until agents run out of work.
+      should sit at N until the job queue runs dry; all_in_flight_fraction is
+      the share of run time with all N agents busy (the rest is ramp-down).
   in-flight requests = turns sent and not yet answered: what the server holds.
 
 Usage:
@@ -37,8 +38,11 @@ def percentile(xs: list[float], p: float) -> float:
     return s[k]
 
 
-def in_flight(spans: list[tuple[float, float]]) -> dict | None:
-    """Peak and time-weighted mean of how many (start, end) spans overlap."""
+def in_flight(spans: list[tuple[float, float]], n: int | None = None) -> dict | None:
+    """Peak and time-weighted mean of how many (start, end) spans overlap.
+
+    With n, also the fraction of the time at least n spans overlap.
+    """
     if not spans:
         return None
     # At equal times, ends sort before starts: a job that starts exactly as
@@ -46,12 +50,20 @@ def in_flight(spans: list[tuple[float, float]]) -> dict | None:
     events = sorted([(s, 1) for s, _ in spans] + [(e, -1) for _, e in spans])
     t0, t_end = events[0][0], events[-1][0]
     level = peak = 0
-    area, last_t = 0.0, t0
+    area = full = 0.0
+    last_t = t0
     for t, d in events:
         area += level * (t - last_t)
+        if n is not None and level >= n:
+            full += t - last_t
         level, last_t = level + d, t
         peak = max(peak, level)
-    return {"peak": peak, "mean": area / (t_end - t0) if t_end > t0 else float(peak)}
+    span = t_end - t0
+    out = {"peak": peak, "mean": area / span if span > 0 else float(peak)}
+    if n is not None:
+        out["n"] = n
+        out["all_in_flight_fraction"] = full / span if span > 0 else float(peak >= n)
+    return out
 
 
 def first_turn_hit_rate(rows: list[dict]) -> float | None:
@@ -97,6 +109,11 @@ def summarize(path: str | Path) -> dict:
                  for rs in by_job.values()]
     request_spans = [(r["ready_s"], r["done_s"]) for r in rows if r["done_s"] is not None]
 
+    # N for closed-loop runs: from the run record, else from the agent ids on turn records.
+    n_agents = ((run or {}).get("arrival") or {}).get("agents")
+    if n_agents is None and any(r.get("agent") is not None for r in rows):
+        n_agents = max(r["agent"] for r in rows if r.get("agent") is not None) + 1
+
     starts = [min(r["ready_s"] for r in rs) for rs in by_job.values()]
     ends = [r["done_s"] for r in rows if r["done_s"] is not None]
     span = (max(ends) - min(starts)) if ends else float("nan")
@@ -110,7 +127,7 @@ def summarize(path: str | Path) -> dict:
         "jct_s": stats(jct), "serving_s_per_job": stats(serving), "ttft_s": stats(ttft),
         "throughput_jobs_per_s": len(jct) / span if span and span > 0 else float("nan"),
         "first_turn_prefix_hit_rate": first_turn_hit_rate(rows),
-        "in_flight_agents": in_flight(job_spans),
+        "in_flight_agents": in_flight(job_spans, n_agents),
         "in_flight_requests": in_flight(request_spans),
         "server": None if server is None or "delta" not in server else {
             **server["delta"], "prefix_cache_hit_rate": server["prefix_cache_hit_rate"],

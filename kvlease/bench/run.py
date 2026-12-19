@@ -171,7 +171,9 @@ def main() -> None:
     s = summarize(a.out)
     ag, rq = s["in_flight_agents"], s["in_flight_requests"]
     if ag:
-        print(f"in flight: agents peak {ag['peak']} mean {ag['mean']:.2f}, "
+        full = (f", all {ag['n']} in flight {ag['all_in_flight_fraction']:.0%} of the run"
+                if "n" in ag else "")
+        print(f"in flight: agents peak {ag['peak']} mean {ag['mean']:.2f}{full}; "
               f"requests peak {rq['peak']} mean {rq['mean']:.2f}")
     if first is None:
         print("WARNING: server reported no cached_tokens; can't check first-turn hits "
