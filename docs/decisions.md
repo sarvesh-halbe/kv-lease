@@ -33,3 +33,6 @@ One line per decision, with the reason. Newest at the bottom.
 - Pin the 8B KV cache to 1,024 blocks (16,384 tokens) with `num_gpu_blocks`: about 6 sessions of about 2.6k tokens each need about 975 blocks, so 1,024 holds them with little room to spare, under the 1,428 that fit at 0.85; a fixed count also keeps runs comparable, since the unpinned count changes with free memory at startup.
 - Closed-loop arrivals for concurrency sweeps, with each agent starting its next job the moment the last finishes: the number of agents in flight is then set by N, not by an arrival rate and job lengths.
 - Each closed-loop agent runs a fixed, ordered list of jobs written in the workload file: the same file always produces the same schedule of work per agent.
+- Every N-agent workload holds the same 48 jobs from one workload seed, split evenly (48 / N per agent): each N does the same total work, and 48 is the smallest total that 4, 8, 12 and 16 all divide.
+- N-agent job sizes copy the smoke trace's ranges and record them in each file: runs stay comparable with the smoke baseline, and any file can be remade exactly.
+- All closed-loop agents start at t=0: simple and reproducible; varied job lengths spread the agents out after the first job.
