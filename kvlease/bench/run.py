@@ -39,7 +39,7 @@ from pathlib import Path
 
 import aiohttp
 
-from kvlease.bench.metrics import first_turn_hit_rate
+from kvlease.bench.metrics import first_turn_hit_rate, summarize
 from kvlease.bench.replay import print_server_metrics, replay
 from kvlease.bench.serve import RESULTS, load_run_config, read_state, server_settings
 from kvlease.bench.workload import load_workload
@@ -132,6 +132,11 @@ def main() -> None:
           f"gpu_memory_utilization {cfg['gpu_memory_utilization']}, "
           f"KV blocks {kv['kv_blocks']} (vLLM reports {kv['num_gpu_blocks_reported']})")
     print_server_metrics(server)
+    s = summarize(a.out)
+    ag, rq = s["in_flight_agents"], s["in_flight_requests"]
+    if ag:
+        print(f"in flight: agents peak {ag['peak']} mean {ag['mean']:.2f}, "
+              f"requests peak {rq['peak']} mean {rq['mean']:.2f}")
     if first is None:
         print("WARNING: server reported no cached_tokens; can't check first-turn hits "
               "(was it started with --enable-prompt-tokens-details?)", file=sys.stderr)

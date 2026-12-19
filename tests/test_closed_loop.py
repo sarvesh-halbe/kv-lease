@@ -61,6 +61,10 @@ def test_agents_run_their_jobs_back_to_back(tmp_path):
         peak = max(peak, level)
     assert peak == 2
 
+    from kvlease.bench.metrics import summarize
+    agents_in_flight = summarize(tmp_path / "r.jsonl")["in_flight_agents"]
+    assert agents_in_flight["peak"] == 2 and 1.5 < agents_in_flight["mean"] <= 2.0
+
 
 def test_workload_roundtrip_and_validation(tmp_path):
     jobs = _jobs(4)

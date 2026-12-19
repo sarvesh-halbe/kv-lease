@@ -10,6 +10,10 @@ Definitions (all times in seconds):
       Includes queueing, so it grows when evicted caches must be recomputed
       or when returning agents wait behind new ones.
   throughput = completed jobs / (last finish - first arrival).
+  in-flight agents = jobs started and not yet finished (tool pauses included),
+      as a peak and a time-weighted mean over the run. In closed loop this
+      should sit at N until agents run out of work.
+  in-flight requests = turns sent and not yet answered: what the server holds.
 
 Usage:
     python -m kvlease.bench.metrics results/run.jsonl
@@ -31,6 +35,23 @@ def percentile(xs: list[float], p: float) -> float:
     s = sorted(xs)
     k = max(0, math.ceil(p / 100 * len(s)) - 1)
     return s[k]
+
+
+def in_flight(spans: list[tuple[float, float]]) -> dict | None:
+    """Peak and time-weighted mean of how many (start, end) spans overlap."""
+    if not spans:
+        return None
+    # At equal times, ends sort before starts: a job that starts exactly as
+    # another ends does not count as two in flight.
+    events = sorted([(s, 1) for s, _ in spans] + [(e, -1) for _, e in spans])
+    t0, t_end = events[0][0], events[-1][0]
+    level = peak = 0
+    area, last_t = 0.0, t0
+    for t, d in events:
+        area += level * (t - last_t)
+        level, last_t = level + d, t
+        peak = max(peak, level)
+    return {"peak": peak, "mean": area / (t_end - t0) if t_end > t0 else float(peak)}
 
 
 def first_turn_hit_rate(rows: list[dict]) -> float | None:
@@ -72,6 +93,10 @@ def summarize(path: str | Path) -> dict:
         jct.append(j)
         serving.append(j - tools)
 
+    job_spans = [(min(r["ready_s"] for r in rs), max(r["done_s"] or r["ready_s"] for r in rs))
+                 for rs in by_job.values()]
+    request_spans = [(r["ready_s"], r["done_s"]) for r in rows if r["done_s"] is not None]
+
     starts = [min(r["ready_s"] for r in rs) for rs in by_job.values()]
     ends = [r["done_s"] for r in rows if r["done_s"] is not None]
     span = (max(ends) - min(starts)) if ends else float("nan")
@@ -85,6 +110,8 @@ def summarize(path: str | Path) -> dict:
         "jct_s": stats(jct), "serving_s_per_job": stats(serving), "ttft_s": stats(ttft),
         "throughput_jobs_per_s": len(jct) / span if span and span > 0 else float("nan"),
         "first_turn_prefix_hit_rate": first_turn_hit_rate(rows),
+        "in_flight_agents": in_flight(job_spans),
+        "in_flight_requests": in_flight(request_spans),
         "server": None if server is None or "delta" not in server else {
             **server["delta"], "prefix_cache_hit_rate": server["prefix_cache_hit_rate"],
             "during": server.get("during")},
