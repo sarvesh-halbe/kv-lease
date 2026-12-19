@@ -38,3 +38,4 @@ One line per decision, with the reason. Newest at the bottom.
 - All closed-loop agents start at t=0: simple and reproducible; varied job lengths spread the agents out after the first job.
 - `run.py --agents N` generates the workload at run time and saves it next to the results: no workload files to keep in sync by hand, and every run still leaves an exact, replayable copy of what it ran.
 - Separate workload seed (job shapes, default 1) from filler seed (prompt text, fresh per run): the same jobs run at every N, while no run reuses another's prompts.
+- Expect about 5.8 agents to fit at peak in the 1,024-block cache: the N-agent jobs (workload seed 1) peak at 2,825 tokens on average, about 177 blocks each, slightly above the smoke trace's 2.6k because they average 5.0 turns against its 4.7; so N = 4 should fit, and 8, 12 and 16 should force eviction.
