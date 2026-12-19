@@ -17,13 +17,21 @@ Together with the reset, a run's cache hits can only come from its own traffic.
 The results file gets one extra line, {"record": "run", ...}, with the config,
 seed, server command and settings, and the KV block count.
 
---workload replaces the config's workload file, so one server config can run
-several workloads (e.g. the N-agent sweep). Open- and closed-loop files both work.
+Which workload runs:
+  --agents N    generate a closed-loop workload now: --total-jobs jobs from
+                --workload-seed, sized like --like, shared by N agents. The
+                same workload seed gives the same jobs for every N. The exact
+                workload and its settings are saved next to the results, as
+                <out>.workload.json, so the run can be replayed with --workload.
+  --workload F  replay a saved workload file (open or closed loop).
+  neither       the run config's workload file.
 
 Usage (repo root, venv active, server started with serve.py):
     python -m kvlease.bench.run configs/runs/smoke-0.5b.json --out results/smoke-vllm-4.jsonl
+    python -m kvlease.bench.run configs/runs/llama8b-awq-1024.json --agents 8 \
+        --out results/llama8b-agents-8.jsonl
     python -m kvlease.bench.run configs/runs/llama8b-awq-1024.json \
-        --workload configs/agents-8.json --out results/llama8b-agents-8.jsonl
+        --workload results/llama8b-agents-8.workload.json --out results/llama8b-agents-8-again.jsonl
 """
 
 from __future__ import annotations
@@ -39,10 +47,11 @@ from pathlib import Path
 
 import aiohttp
 
+from kvlease.bench.make_agents import make_workload, sizes_from_trace
 from kvlease.bench.metrics import first_turn_hit_rate, summarize
 from kvlease.bench.replay import print_server_metrics, replay
 from kvlease.bench.serve import RESULTS, load_run_config, read_state, server_settings
-from kvlease.bench.workload import load_workload
+from kvlease.bench.workload import Workload, load_jobs, load_workload, save_workload
 
 FIRST_TURN_WARN = 0.05
 
@@ -74,8 +83,26 @@ def used_seeds(workload: str, results_dir: Path = RESULTS) -> set[int]:
     return seeds
 
 
-def pick_workload(cfg: dict, override: str | None) -> str:
-    return override if override is not None else cfg["workload"]
+def workload_path_for(out: str | Path) -> Path:
+    """Where a generated workload is saved: results/x.jsonl -> results/x.workload.json."""
+    return Path(out).with_suffix(".workload.json")
+
+
+def pick_workload(
+    cfg: dict, out: str | Path, agents: int | None = None, workload: str | None = None,
+    workload_seed: int = 1, total_jobs: int = 48, like: str = "configs/smoke.json",
+) -> tuple[Workload, str, bool]:
+    """Return (workload, its path, whether it was generated for this run)."""
+    if agents is not None and workload is not None:
+        raise ValueError("give --agents or --workload, not both")
+    if agents is not None:
+        w = make_workload(total_jobs, agents, workload_seed, sizes_from_trace(load_jobs(like)), like)
+        path = workload_path_for(out)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save_workload(w, path)  # saved before the run, so it survives a crash
+        return w, str(path), True
+    path = workload if workload is not None else cfg["workload"]
+    return load_workload(path), path, False
 
 
 def check_server(cfg: dict) -> dict:
@@ -93,16 +120,24 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("config")
     p.add_argument("--out", required=True)
-    p.add_argument("--workload", help="workload file to run instead of the config's")
-    p.add_argument("--seed", type=int, help="default: a fresh random seed")
+    src = p.add_mutually_exclusive_group()
+    src.add_argument("--agents", type=int, help="generate a closed-loop workload for N agents")
+    src.add_argument("--workload", help="replay a saved workload file instead of the config's")
+    p.add_argument("--workload-seed", type=int, default=1, help="with --agents: seed for the job shapes")
+    p.add_argument("--total-jobs", type=int, default=48, help="with --agents: jobs in the shared queue")
+    p.add_argument("--like", default="configs/smoke.json", help="with --agents: trace whose sizes to copy")
+    p.add_argument("--seed", type=int, help="filler-text seed; default: a fresh random seed")
     p.add_argument("--sample-interval", type=float, default=1.0)
     a = p.parse_args()
 
     cfg = load_run_config(a.config)
     state = check_server(cfg)
     url = f"http://localhost:{cfg['port']}"
-    workload = pick_workload(cfg, a.workload)
-    w = load_workload(workload)
+    w, workload, generated = pick_workload(cfg, a.out, a.agents, a.workload,
+                                           a.workload_seed, a.total_jobs, a.like)
+    if generated:
+        print(f"generated {w.agents}-agent workload ({len(w.jobs)} jobs, workload seed "
+              f"{a.workload_seed}) -> {workload}")
 
     seed = a.seed if a.seed is not None else secrets.randbelow(2**31)
     if seed in used_seeds(workload):
@@ -118,6 +153,7 @@ def main() -> None:
     first = first_turn_hit_rate([asdict(r) for r in recs])
     run = {
         "record": "run", "name": cfg["name"], "config": a.config, "workload": workload,
+        "workload_generated": generated,
         "arrival": w.meta.get("arrival"), "workload_generator": w.meta.get("generator"),
         "seed": seed, "started": started, "prefix_cache_reset": True,
         "server": state["server"], "server_cmd": state["cmd"], "server_env": state["env"],

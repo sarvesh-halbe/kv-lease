@@ -36,3 +36,5 @@ One line per decision, with the reason. Newest at the bottom.
 - Every N-agent workload holds the same 48 jobs from one workload seed, in the same queue order: each N does the same total work, and only the concurrency changes.
 - N-agent job sizes copy the smoke trace's ranges and record them in each file: runs stay comparable with the smoke baseline, and any file can be remade exactly.
 - All closed-loop agents start at t=0: simple and reproducible; varied job lengths spread the agents out after the first job.
+- `run.py --agents N` generates the workload at run time and saves it next to the results: no workload files to keep in sync by hand, and every run still leaves an exact, replayable copy of what it ran.
+- Separate workload seed (job shapes, default 1) from filler seed (prompt text, fresh per run): the same jobs run at every N, while no run reuses another's prompts.

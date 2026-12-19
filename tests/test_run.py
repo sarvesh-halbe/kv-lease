@@ -72,8 +72,31 @@ def test_first_turn_hit_rate_only_counts_first_turns():
     assert first_turn_hit_rate([{"turn": 0, "prompt_tokens": 10, "cached_tokens": None}]) is None
 
 
-def test_workload_override_wins_over_config():
+def test_pick_workload_sources(tmp_path):
     from kvlease.bench.run import pick_workload
+    from kvlease.bench.workload import load_workload
+
+    out = tmp_path / "res" / "agents-8.jsonl"
     cfg = {"workload": "configs/smoke.json"}
-    assert pick_workload(cfg, None) == "configs/smoke.json"
-    assert pick_workload(cfg, "configs/agents-8.json") == "configs/agents-8.json"
+
+    # --agents: generated now, saved next to the results, and replayable.
+    w, path, generated = pick_workload(cfg, out, agents=8, workload_seed=3, total_jobs=12)
+    assert generated and path == str(tmp_path / "res" / "agents-8.workload.json")
+    saved = load_workload(path)
+    assert saved.agents == 8 and saved.jobs == w.jobs and len(w.jobs) == 12
+    assert saved.meta["generator"]["seed"] == 3 and saved.meta["generator"]["like"] == "configs/smoke.json"
+
+    # Same workload seed, different N: same jobs.
+    w4, _, _ = pick_workload(cfg, tmp_path / "a4.jsonl", agents=4, workload_seed=3, total_jobs=12)
+    assert w4.jobs == w.jobs and w4.agents == 4
+
+    # --workload replays the saved file as-is.
+    again, p2, generated2 = pick_workload(cfg, tmp_path / "x.jsonl", workload=path)
+    assert not generated2 and p2 == path and again.jobs == w.jobs and again.agents == 8
+
+    # Neither: the config's file.
+    smoke, p3, _ = pick_workload(cfg, tmp_path / "y.jsonl")
+    assert p3 == "configs/smoke.json" and smoke.agents is None
+
+    with pytest.raises(ValueError, match="not both"):
+        pick_workload(cfg, out, agents=8, workload=path)
