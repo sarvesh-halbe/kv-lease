@@ -70,3 +70,10 @@ def test_first_turn_hit_rate_only_counts_first_turns():
             {"turn": 1, "prompt_tokens": 1500, "cached_tokens": 1400}]  # later turns ignored
     assert first_turn_hit_rate(rows) == 16 / 2000
     assert first_turn_hit_rate([{"turn": 0, "prompt_tokens": 10, "cached_tokens": None}]) is None
+
+
+def test_workload_override_wins_over_config():
+    from kvlease.bench.run import pick_workload
+    cfg = {"workload": "configs/smoke.json"}
+    assert pick_workload(cfg, None) == "configs/smoke.json"
+    assert pick_workload(cfg, "configs/agents-8.json") == "configs/agents-8.json"

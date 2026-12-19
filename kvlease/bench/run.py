@@ -17,8 +17,13 @@ Together with the reset, a run's cache hits can only come from its own traffic.
 The results file gets one extra line, {"record": "run", ...}, with the config,
 seed, server command and settings, and the KV block count.
 
+--workload replaces the config's workload file, so one server config can run
+several workloads (e.g. the N-agent sweep). Open- and closed-loop files both work.
+
 Usage (repo root, venv active, server started with serve.py):
     python -m kvlease.bench.run configs/runs/smoke-0.5b.json --out results/smoke-vllm-4.jsonl
+    python -m kvlease.bench.run configs/runs/llama8b-awq-1024.json \
+        --workload configs/agents-8.json --out results/llama8b-agents-8.jsonl
 """
 
 from __future__ import annotations
@@ -37,7 +42,7 @@ import aiohttp
 from kvlease.bench.metrics import first_turn_hit_rate
 from kvlease.bench.replay import print_server_metrics, replay
 from kvlease.bench.serve import RESULTS, load_run_config, read_state, server_settings
-from kvlease.bench.workload import load_jobs
+from kvlease.bench.workload import load_workload
 
 FIRST_TURN_WARN = 0.05
 
@@ -69,6 +74,10 @@ def used_seeds(workload: str, results_dir: Path = RESULTS) -> set[int]:
     return seeds
 
 
+def pick_workload(cfg: dict, override: str | None) -> str:
+    return override if override is not None else cfg["workload"]
+
+
 def check_server(cfg: dict) -> dict:
     state = read_state(cfg["port"])
     if state is None:
@@ -84,6 +93,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("config")
     p.add_argument("--out", required=True)
+    p.add_argument("--workload", help="workload file to run instead of the config's")
     p.add_argument("--seed", type=int, help="default: a fresh random seed")
     p.add_argument("--sample-interval", type=float, default=1.0)
     a = p.parse_args()
@@ -91,21 +101,24 @@ def main() -> None:
     cfg = load_run_config(a.config)
     state = check_server(cfg)
     url = f"http://localhost:{cfg['port']}"
+    workload = pick_workload(cfg, a.workload)
+    w = load_workload(workload)
 
     seed = a.seed if a.seed is not None else secrets.randbelow(2**31)
-    if seed in used_seeds(cfg["workload"]):
-        print(f"WARNING: seed {seed} was already used with {cfg['workload']}; "
+    if seed in used_seeds(workload):
+        print(f"WARNING: seed {seed} was already used with {workload}; "
               f"prompts will repeat an earlier run", file=sys.stderr)
 
     asyncio.run(reset_prefix_cache(url))
     print(f"prefix cache reset; seed {seed}")
 
     started = datetime.now().isoformat(timespec="seconds")
-    recs, server = asyncio.run(replay(load_jobs(cfg["workload"]), url, cfg["model"], a.out,
-                                       seed=seed, sample_interval_s=a.sample_interval))
+    recs, server = asyncio.run(replay(w.jobs, url, cfg["model"], a.out, seed=seed,
+                                      sample_interval_s=a.sample_interval, agents=w.agents))
     first = first_turn_hit_rate([asdict(r) for r in recs])
     run = {
-        "record": "run", "name": cfg["name"], "config": a.config, "workload": cfg["workload"],
+        "record": "run", "name": cfg["name"], "config": a.config, "workload": workload,
+        "arrival": w.meta.get("arrival"), "workload_generator": w.meta.get("generator"),
         "seed": seed, "started": started, "prefix_cache_reset": True,
         "server": state["server"], "server_cmd": state["cmd"], "server_env": state["env"],
         "kv_cache": state["kv_cache"], "first_turn_prefix_hit_rate": first,
