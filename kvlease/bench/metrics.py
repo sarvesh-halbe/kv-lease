@@ -80,6 +80,16 @@ def first_turn_hit_rate(rows: list[dict]) -> float | None:
     return sum(r["cached_tokens"] for r in first) / sum(r["prompt_tokens"] for r in first)
 
 
+def prefill_tokens(rows: list[dict]) -> dict | None:
+    """Prompt tokens the server reported, how many came from its prefix cache, and the rest it computed."""
+    done = [r for r in rows if r.get("prompt_tokens") is not None and r.get("cached_tokens") is not None]
+    if not done:
+        return None
+    prompt = sum(r["prompt_tokens"] for r in done)
+    cached = sum(r["cached_tokens"] for r in done)
+    return {"prompt": prompt, "cached": cached, "computed": prompt - cached}
+
+
 def summarize(path: str | Path) -> dict:
     lines = [json.loads(l) for l in Path(path).read_text().splitlines() if l.strip()]
     rows = [r for r in lines if "record" not in r]  # turn records
@@ -127,6 +137,7 @@ def summarize(path: str | Path) -> dict:
         "jct_s": stats(jct), "serving_s_per_job": stats(serving), "ttft_s": stats(ttft),
         "throughput_jobs_per_s": len(jct) / span if span and span > 0 else float("nan"),
         "first_turn_prefix_hit_rate": first_turn_hit_rate(rows),
+        "prefill_tokens": prefill_tokens(rows),
         "in_flight_agents": in_flight(job_spans, n_agents),
         "in_flight_requests": in_flight(request_spans),
         "server": None if server is None or "delta" not in server else {
