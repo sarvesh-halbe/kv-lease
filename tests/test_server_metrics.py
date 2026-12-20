@@ -107,9 +107,14 @@ def test_pin_counters_parsed_and_diffed():
             'vllm:kv_pin_reused_total{engine="0",model_name="m"} 5.0\n'
             'vllm:kv_pin_released_expired_total{engine="0",model_name="m"} 1.0\n'
             'vllm:kv_pin_released_pressure_total{engine="0",model_name="m"} 0.0\n'
-            'vllm:kv_pin_released_next_turn_total{engine="0",model_name="m"} 4.0\n')
+            'vllm:kv_pin_released_next_turn_total{engine="0",model_name="m"} 4.0\n'
+            'vllm:kv_pin_hit_tokens_total{engine="0",model_name="m"} 960.0\n')
     after = parse_prometheus(text)
     assert after["kv_pin_created"] == 7.0 and after["kv_pin_released_pressure"] == 0.0
     before = {k: 0.0 for k in PIN}
     d = diff(before, after)["delta"]
     assert (d["kv_pin_created"], d["kv_pin_reused"], d["kv_pin_released_next_turn"]) == (7.0, 5.0, 4.0)
+    assert d["kv_pin_hit_tokens"] == 960.0
+    # A fork built before kv_pin_hit_tokens existed: that one delta is None.
+    old = {k: v for k, v in after.items() if k != "kv_pin_hit_tokens"}
+    assert diff(before, old)["delta"]["kv_pin_hit_tokens"] is None

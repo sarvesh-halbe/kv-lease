@@ -249,6 +249,10 @@ def print_server_metrics(server: dict | None) -> None:
                   f" released on expiry {d['kv_pin_released_expired']:.0f},"
                   f" under pressure {d['kv_pin_released_pressure']:.0f},"
                   f" by the next turn {d['kv_pin_released_next_turn']:.0f}")
+            if d.get("kv_pin_hit_tokens") is not None:
+                pinned = d["kv_pin_hit_tokens"]
+                print(f"prefix-cache hit tokens from pinned blocks {pinned:.0f},"
+                      f" from unpinned blocks {d['prefix_cache_hits'] - pinned:.0f}")
         dur = server["during"]
         if dur:
             w, kv = dur["requests_waiting"], dur["kv_cache_usage"]

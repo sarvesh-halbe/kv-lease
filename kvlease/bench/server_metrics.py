@@ -15,7 +15,9 @@ Fields (summed over every label set, e.g. one per engine, unless noted):
   kv_cache_usage        gauge, fraction of KV cache blocks in use (0..1);
                         the max over engines, since summing fractions is meaningless
   kv_pin_*              counters from our vLLM fork's --kv-pin-ttl: pins created,
-                        released (expired, pressure, next turn) and reused.
+                        released (expired, pressure, next turn) and reused, and
+                        kv_pin_hit_tokens, the prefix-cache hit tokens that came
+                        from pinned blocks (the rest of prefix_cache_hits did not).
                         Stock vLLM has none, so their deltas are None there.
 
 The two gauges only mean something while the run is going, so sample()
@@ -40,6 +42,7 @@ METRICS = {
     "kv_pin_released_pressure": "vllm:kv_pin_released_pressure_total",
     "kv_pin_released_next_turn": "vllm:kv_pin_released_next_turn_total",
     "kv_pin_reused": "vllm:kv_pin_reused_total",
+    "kv_pin_hit_tokens": "vllm:kv_pin_hit_tokens_total",
 }
 # How to combine label sets (one per engine). Everything else is summed.
 _USE_MAX = {"kv_cache_usage"}
@@ -47,7 +50,7 @@ _USE_MAX = {"kv_cache_usage"}
 _DIFFED = ("prefix_cache_queries", "prefix_cache_hits", "preemptions", "requests_waiting")
 # Fork-only counters: diffed when the server exports them, None otherwise.
 PIN = ("kv_pin_created", "kv_pin_released_expired", "kv_pin_released_pressure",
-       "kv_pin_released_next_turn", "kv_pin_reused")
+       "kv_pin_released_next_turn", "kv_pin_reused", "kv_pin_hit_tokens")
 SAMPLED = ("requests_waiting", "kv_cache_usage")
 
 
