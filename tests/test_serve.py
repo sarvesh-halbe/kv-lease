@@ -5,7 +5,7 @@ import json
 import pytest
 
 from kvlease.bench.serve import (build_command, load_run_config, parse_cache_config,
-                                 parse_kv_cache_tokens)
+                                 parse_kv_cache_tokens, server_env, server_settings)
 
 CFG = {"name": "t", "model": "m", "port": 8000, "gpu_memory_utilization": 0.5,
        "num_gpu_blocks": None, "max_model_len": None, "workload": "w.json"}
@@ -54,3 +54,32 @@ def test_parse_cache_config_labels():
 
 def test_command_asks_for_cached_token_counts():
     assert "--enable-prompt-tokens-details" in build_command(CFG)
+
+
+def test_stock_config_has_no_fork_flags_or_keys():
+    cmd = build_command(CFG)
+    assert "--kv-pin-ttl" not in cmd and "--kv-reorder" not in cmd
+    # Same settings as before fork keys existed, so old state files still match.
+    assert set(server_settings(CFG)) == {"model", "port", "gpu_memory_utilization",
+                                         "num_gpu_blocks", "max_model_len"}
+    assert server_env(CFG) == {"VLLM_SERVER_DEV_MODE": "1"}
+
+
+def test_fork_config_uses_its_venv_and_pin_flags(tmp_path):
+    venv = tmp_path / "ttl-env"
+    (venv / "cuda13").mkdir(parents=True)
+    cfg = {**CFG, "venv": str(venv), "kv_pin_ttl": 2.0, "kv_reorder": False}
+    with pytest.raises(FileNotFoundError):  # no silent fallback to stock vllm
+        build_command(cfg)
+    (venv / "bin").mkdir()
+    (venv / "bin" / "vllm").touch()
+    cmd = build_command(cfg)
+    assert cmd[0] == str(venv / "bin" / "vllm")
+    assert cmd[cmd.index("--kv-pin-ttl") + 1] == "2.0"
+    assert "--kv-reorder" not in cmd
+    assert "--kv-reorder" in build_command({**cfg, "kv_reorder": True})
+    assert server_settings(cfg)["kv_pin_ttl"] == 2.0 and server_settings(cfg)["venv"] == str(venv)
+    env = server_env(cfg)
+    assert env["CUDA_HOME"] == str(venv / "cuda13") and env["PATH"].startswith(str(venv / "bin"))
+    # T=0 is still passed explicitly, so the fork runs with pinning off.
+    assert build_command({**cfg, "kv_pin_ttl": 0})[-2:] == ["--kv-pin-ttl", "0"]

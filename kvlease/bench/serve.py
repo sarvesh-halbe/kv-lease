@@ -12,6 +12,12 @@ A run config is a small JSON file naming the server settings and the workload:
       "workload": "configs/smoke.json"
     }
 
+Optional keys for our vLLM fork (sarvesh-halbe/vllm-kvlease), left out for stock:
+
+      "venv": "~/kvlease-ttl-env",     # run that venv's vllm, with its CUDA_HOME
+      "kv_pin_ttl": 2.0,               # --kv-pin-ttl seconds (0 = off)
+      "kv_reorder": false              # --kv-reorder (a no-op for now)
+
 The server is started in dev mode (VLLM_SERVER_DEV_MODE=1) so that
 POST /reset_prefix_cache exists, and in the background with its log in
 results/. Once it is healthy, we read the KV cache size from the startup log
@@ -45,6 +51,9 @@ RESULTS = Path("results")
 REQUIRED = ("name", "model", "port", "gpu_memory_utilization", "workload")
 # The keys that define the server. A running server must match these exactly.
 SERVER_KEYS = ("model", "port", "gpu_memory_utilization", "num_gpu_blocks", "max_model_len")
+# Fork-only keys: part of the server settings only when set, so stock configs
+# and the state files of stock servers stay as they were.
+FORK_KEYS = ("venv", "kv_pin_ttl", "kv_reorder")
 
 
 def load_run_config(path: str | Path) -> dict:
@@ -58,13 +67,40 @@ def load_run_config(path: str | Path) -> dict:
 
 
 def server_settings(cfg: dict) -> dict:
-    return {k: cfg[k] for k in SERVER_KEYS}
+    out = {k: cfg[k] for k in SERVER_KEYS}
+    out.update({k: cfg[k] for k in FORK_KEYS if cfg.get(k) is not None})
+    return out
+
+
+def venv_dir(cfg: dict) -> Path | None:
+    return Path(cfg["venv"]).expanduser() if cfg.get("venv") else None
+
+
+def server_env(cfg: dict) -> dict[str, str]:
+    """Environment the server needs beyond ours: dev mode, plus the fork's venv."""
+    env = {"VLLM_SERVER_DEV_MODE": "1"}
+    venv = venv_dir(cfg)
+    if venv is not None:
+        env["VIRTUAL_ENV"] = str(venv)
+        env["PATH"] = f"{venv / 'bin'}:{os.environ.get('PATH', '')}"
+        if (venv / "cuda13").is_dir():
+            env["CUDA_HOME"] = str(venv / "cuda13")
+    return env
 
 
 def build_command(cfg: dict) -> list[str]:
-    # Use the vllm next to this Python, so the venv's copy runs even without PATH set.
-    exe = Path(sys.executable).parent / "vllm"
-    cmd = [str(exe) if exe.exists() else "vllm", "serve", cfg["model"],
+    # Use the config's venv if it names one, else the vllm next to this Python,
+    # so the venv's copy runs even without PATH set.
+    venv = venv_dir(cfg)
+    if venv is not None:
+        exe = venv / "bin" / "vllm"
+        if not exe.exists():  # never fall back to another vllm on PATH
+            raise FileNotFoundError(f"{exe} not found (venv in the run config)")
+        first = str(exe)
+    else:
+        exe = Path(sys.executable).parent / "vllm"
+        first = str(exe) if exe.exists() else "vllm"
+    cmd = [first, "serve", cfg["model"],
            "--port", str(cfg["port"]),
            "--gpu-memory-utilization", str(cfg["gpu_memory_utilization"]),
            # Puts cached_tokens in each response's usage, so we can see hits per turn.
@@ -73,6 +109,10 @@ def build_command(cfg: dict) -> list[str]:
         cmd += ["--max-model-len", str(cfg["max_model_len"])]
     if cfg.get("num_gpu_blocks") is not None:
         cmd += ["--num-gpu-blocks-override", str(cfg["num_gpu_blocks"])]
+    if cfg.get("kv_pin_ttl") is not None:
+        cmd += ["--kv-pin-ttl", str(cfg["kv_pin_ttl"])]
+    if cfg.get("kv_reorder"):
+        cmd += ["--kv-reorder"]
     return cmd
 
 
@@ -130,7 +170,8 @@ def launch(cfg: dict, timeout_s: float = 900) -> dict:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     log_path = RESULTS / f"server-{cfg['port']}-{stamp}.log"
     cmd = build_command(cfg)
-    env = {**os.environ, "VLLM_SERVER_DEV_MODE": "1"}
+    extra_env = server_env(cfg)
+    env = {**os.environ, **extra_env}
     with log_path.open("w") as log:
         # Own session, so the server outlives this script and --stop can kill its whole group.
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
@@ -147,7 +188,7 @@ def launch(cfg: dict, timeout_s: float = 900) -> dict:
         time.sleep(2)
 
     state = {
-        "pid": proc.pid, "cmd": cmd, "env": {"VLLM_SERVER_DEV_MODE": "1"},
+        "pid": proc.pid, "cmd": cmd, "env": extra_env,
         "server": server_settings(cfg), "log": str(log_path),
         "started": datetime.now().isoformat(timespec="seconds"),
         "kv_cache": kv_cache_info(log_path, url),
