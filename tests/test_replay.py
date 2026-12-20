@@ -28,10 +28,10 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-async def _run(jobs, tmp_path, max_concurrent):
+async def _run(jobs, tmp_path, max_concurrent, seen=None):
     port = _free_port()
     runner = web.AppRunner(make_app(prefill_ms_per_token=0.01, decode_ms_per_token=1.0,
-                                    max_concurrent=max_concurrent))
+                                    max_concurrent=max_concurrent, seen=seen))
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", port).start()
     try:
@@ -77,3 +77,15 @@ def test_single_slot_server_causes_queueing(tmp_path):
     ttfts = sorted(r.first_token_s - r.ready_s for r in recs)
     assert ttfts[-1] > 0.12
     assert ttfts[0] < 0.05
+
+
+def test_every_request_carries_job_labels(tmp_path):
+    """job_id and is_last_step go to vLLM in vllm_xargs, for the fork's KV pin."""
+    jobs = [Job(job_id="job-a", arrival_s=0.0, turns=[Turn(20, 3, 0.0), Turn(10, 3, 0.0), Turn(10, 3, 0.0)]),
+            Job(job_id="job-b", arrival_s=0.0, turns=[Turn(20, 3, 0.0)])]
+    seen = []
+    asyncio.run(_run(jobs, tmp_path, max_concurrent=4, seen=seen))
+    labels = sorted((b["vllm_xargs"]["job_id"], len(b["messages"]), b["vllm_xargs"]["is_last_step"])
+                    for b in seen)
+    # messages: system + user, then + assistant + user per later turn
+    assert labels == [("job-a", 2, 0), ("job-a", 4, 0), ("job-a", 6, 1), ("job-b", 2, 1)]

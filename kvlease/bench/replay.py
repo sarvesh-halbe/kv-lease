@@ -83,6 +83,7 @@ async def _one_request(
     messages: list[dict],
     max_tokens: int,
     job_id: str,
+    is_last_step: bool = False,
 ) -> tuple[str, float | None, dict | None]:
     """Send one streaming chat request. Returns (text, first_token_time, usage)."""
     body = {
@@ -98,6 +99,9 @@ async def _one_request(
         "min_tokens": max_tokens,
         # Identifies the agent. A session-aware router can use this.
         "user": job_id,
+        # Job labels for our vLLM fork's KV pin (--kv-pin-ttl); stock vLLM
+        # passes them through as extra args and ignores them.
+        "vllm_xargs": {"job_id": job_id, "is_last_step": int(is_last_step)},
     }
     headers = {"X-Session-Id": job_id}
     first_token_s = None
@@ -157,7 +161,8 @@ async def run_job(
             requested_output_tokens=turn.output_tokens, tool_seconds=turn.tool_seconds, agent=agent,
         )
         try:
-            text, ft, usage = await _one_request(session, url, model, messages, turn.output_tokens, job.job_id)
+            text, ft, usage = await _one_request(session, url, model, messages, turn.output_tokens,
+                                                 job.job_id, is_last_step=k == len(job.turns) - 1)
             rec.done_s = time.monotonic() - t0
             rec.first_token_s = None if ft is None else ft - t0
             if usage:
