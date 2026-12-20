@@ -7,7 +7,7 @@ import time
 import aiohttp
 from aiohttp import web
 
-from kvlease.bench.server_metrics import diff, parse_prometheus, sample, summarize_samples
+from kvlease.bench.server_metrics import PIN, diff, parse_prometheus, sample, summarize_samples
 
 
 def _free_port() -> int:
@@ -41,7 +41,8 @@ def test_diff_gives_per_run_hit_rate():
              "preemptions": 2.0, "requests_waiting": 0.0}
     d = diff(before, after)
     assert d["delta"] == {"prefix_cache_queries": 1000.0, "prefix_cache_hits": 800.0,
-                          "preemptions": 0.0, "requests_waiting": -3.0}
+                          "preemptions": 0.0, "requests_waiting": -3.0,
+                          **dict.fromkeys(PIN)}  # stock vLLM: no pin counters
     assert d["prefix_cache_hit_rate"] == 0.8  # not the lifetime 1400/2500
 
 
@@ -98,3 +99,17 @@ def test_sampler_polls_during_run():
     assert 3 <= len(samples) <= 8
     assert [s["requests_waiting"] for s in samples] == list(range(1, len(samples) + 1))
     assert all(s["kv_cache_usage"] == 0.5 for s in samples)
+
+
+def test_pin_counters_parsed_and_diffed():
+    text = ('vllm:kv_pin_created_total{engine="0",model_name="m"} 7.0\n'
+            'vllm:kv_pin_created_created{engine="0",model_name="m"} 1.79e+09\n'
+            'vllm:kv_pin_reused_total{engine="0",model_name="m"} 5.0\n'
+            'vllm:kv_pin_released_expired_total{engine="0",model_name="m"} 1.0\n'
+            'vllm:kv_pin_released_pressure_total{engine="0",model_name="m"} 0.0\n'
+            'vllm:kv_pin_released_next_turn_total{engine="0",model_name="m"} 4.0\n')
+    after = parse_prometheus(text)
+    assert after["kv_pin_created"] == 7.0 and after["kv_pin_released_pressure"] == 0.0
+    before = {k: 0.0 for k in PIN}
+    d = diff(before, after)["delta"]
+    assert (d["kv_pin_created"], d["kv_pin_reused"], d["kv_pin_released_next_turn"]) == (7.0, 5.0, 4.0)

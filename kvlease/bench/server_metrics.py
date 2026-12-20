@@ -14,6 +14,9 @@ Fields (summed over every label set, e.g. one per engine, unless noted):
                         long it got during the run)
   kv_cache_usage        gauge, fraction of KV cache blocks in use (0..1);
                         the max over engines, since summing fractions is meaningless
+  kv_pin_*              counters from our vLLM fork's --kv-pin-ttl: pins created,
+                        released (expired, pressure, next turn) and reused.
+                        Stock vLLM has none, so their deltas are None there.
 
 The two gauges only mean something while the run is going, so sample()
 polls them about once a second and summarize_samples() keeps peak and mean.
@@ -32,11 +35,19 @@ METRICS = {
     "preemptions": "vllm:num_preemptions_total",
     "requests_waiting": "vllm:num_requests_waiting",
     "kv_cache_usage": "vllm:kv_cache_usage_perc",
+    "kv_pin_created": "vllm:kv_pin_created_total",
+    "kv_pin_released_expired": "vllm:kv_pin_released_expired_total",
+    "kv_pin_released_pressure": "vllm:kv_pin_released_pressure_total",
+    "kv_pin_released_next_turn": "vllm:kv_pin_released_next_turn_total",
+    "kv_pin_reused": "vllm:kv_pin_reused_total",
 }
 # How to combine label sets (one per engine). Everything else is summed.
 _USE_MAX = {"kv_cache_usage"}
 # Only these get a before/after delta; the gauges are covered by sampling.
 _DIFFED = ("prefix_cache_queries", "prefix_cache_hits", "preemptions", "requests_waiting")
+# Fork-only counters: diffed when the server exports them, None otherwise.
+PIN = ("kv_pin_created", "kv_pin_released_expired", "kv_pin_released_pressure",
+       "kv_pin_released_next_turn", "kv_pin_reused")
 SAMPLED = ("requests_waiting", "kv_cache_usage")
 
 
@@ -76,6 +87,8 @@ def diff(before: dict[str, float] | None, after: dict[str, float] | None) -> dic
     if before is None or after is None:
         return None
     delta = {k: after.get(k, 0.0) - before.get(k, 0.0) for k in _DIFFED}
+    for k in PIN:
+        delta[k] = after[k] - before[k] if k in before and k in after else None
     q, h = delta["prefix_cache_queries"], delta["prefix_cache_hits"]
     return {
         "before": before,

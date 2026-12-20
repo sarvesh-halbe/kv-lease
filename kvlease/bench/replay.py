@@ -244,6 +244,11 @@ def print_server_metrics(server: dict | None) -> None:
               f" / queries {d['prefix_cache_queries']:.0f} tokens"
               f" (hit rate {'n/a' if rate is None else f'{rate:.1%}'}),"
               f" preemptions {d['preemptions']:.0f}, waiting delta {d['requests_waiting']:+.0f}")
+        if d.get("kv_pin_created") is not None:
+            print(f"KV pins this run: created {d['kv_pin_created']:.0f}, reused {d['kv_pin_reused']:.0f};"
+                  f" released on expiry {d['kv_pin_released_expired']:.0f},"
+                  f" under pressure {d['kv_pin_released_pressure']:.0f},"
+                  f" by the next turn {d['kv_pin_released_next_turn']:.0f}")
         dur = server["during"]
         if dur:
             w, kv = dur["requests_waiting"], dur["kv_cache_usage"]
