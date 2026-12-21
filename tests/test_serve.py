@@ -90,5 +90,9 @@ def test_fork_config_uses_its_venv_and_pin_flags(tmp_path):
     assert ad[ad.index("--kv-pin-policy") + 1] == "adaptive"
     assert ad[ad.index("--kv-pin-ttl-max") + 1] == "4.0"
     assert server_settings({**cfg, "kv_pin_policy": "adaptive"})["kv_pin_policy"] == "adaptive"
+    assert "--kv-pin-benefit" not in ad and "kv_pin_benefit" not in server_settings(cfg)
+    rb = build_command({**cfg, "kv_pin_benefit": "reload"})
+    assert rb[rb.index("--kv-pin-benefit") + 1] == "reload"
+    assert server_settings({**cfg, "kv_pin_benefit": "auto"})["kv_pin_benefit"] == "auto"
     # T=0 is still passed explicitly, so the fork runs with pinning off.
     assert build_command({**cfg, "kv_pin_ttl": 0})[-2:] == ["--kv-pin-ttl", "0"]

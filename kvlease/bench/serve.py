@@ -22,7 +22,9 @@ Optional keys for our vLLM fork (sarvesh-halbe/vllm-kvlease), left out for stock
       "venv": "~/kvlease-ttl-env",     # run that venv's vllm, with its CUDA_HOME
       "kv_pin_ttl": 2.0,               # --kv-pin-ttl seconds (0 = off)
       "kv_reorder": false,             # --kv-reorder: pinned jobs first, then job-level FCFS
-      "kv_reorder_max_wait": 0.0       # --kv-reorder-max-wait seconds (0 = off)
+      "kv_reorder_max_wait": 0.0,      # --kv-reorder-max-wait seconds (0 = off)
+      "kv_pin_benefit": "auto"         # --kv-pin-benefit auto|recompute|reload
+                                       #   (fork branch ttl-offload-aware)
 
 The server is started in dev mode (VLLM_SERVER_DEV_MODE=1) so that
 POST /reset_prefix_cache exists, and in the background with its log in
@@ -60,7 +62,7 @@ SERVER_KEYS = ("model", "port", "gpu_memory_utilization", "num_gpu_blocks", "max
 # Optional keys (all but the first are fork-only): part of the server settings only
 # when set, so stock configs and the state files of stock servers stay as they were.
 FORK_KEYS = ("kv_offloading_size", "venv", "kv_pin_ttl", "kv_pin_policy", "kv_pin_ttl_max",
-             "kv_reorder", "kv_reorder_max_wait")
+             "kv_pin_benefit", "kv_reorder", "kv_reorder_max_wait")
 
 
 def load_run_config(path: str | Path) -> dict:
@@ -124,6 +126,8 @@ def build_command(cfg: dict) -> list[str]:
         cmd += ["--kv-pin-policy", cfg["kv_pin_policy"]]
     if cfg.get("kv_pin_ttl_max") is not None:
         cmd += ["--kv-pin-ttl-max", str(cfg["kv_pin_ttl_max"])]
+    if cfg.get("kv_pin_benefit") is not None:
+        cmd += ["--kv-pin-benefit", cfg["kv_pin_benefit"]]
     if cfg.get("kv_reorder"):
         cmd += ["--kv-reorder"]
     if cfg.get("kv_reorder_max_wait") is not None:
