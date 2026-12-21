@@ -1,0 +1,9 @@
+{
+  "name": "llama3b-awq-1024-x2",
+  "model": "casperhansen/llama-3.2-3b-instruct-awq",
+  "port": 8001,
+  "gpu_memory_utilization": 0.45,
+  "num_gpu_blocks": 1024,
+  "max_model_len": 8192,
+  "workload": "configs/smoke.json"
+}
