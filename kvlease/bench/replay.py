@@ -253,6 +253,13 @@ def print_server_metrics(server: dict | None) -> None:
                 pinned = d["kv_pin_hit_tokens"]
                 print(f"prefix-cache hit tokens from pinned blocks {pinned:.0f},"
                       f" from unpinned blocks {d['prefix_cache_hits'] - pinned:.0f}")
+            if d.get("kv_pin_skipped_cost") is not None:
+                print(f"adaptive TTL: skipped {d['kv_pin_skipped_cost']:.0f} turns", end="")
+                h = d.get("kv_pin_chosen_ttl")
+                if h and h["count"]:
+                    bins = ", ".join(f"<={le} s: {n:.0f}" for le, n in h["bins"].items())
+                    print(f"; chosen T mean {h['sum'] / h['count']:.2f} s over {h['count']:.0f} pins ({bins})", end="")
+                print()
         if d.get("kv_queue_wait_max_s") is not None:
             moved, aged = d.get("kv_reorder_moved"), d.get("kv_reorder_aged")
             order = "" if moved is None else f"queue reorder: moved {moved:.0f}, aged {aged:.0f}; "

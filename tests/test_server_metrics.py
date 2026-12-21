@@ -42,7 +42,8 @@ def test_diff_gives_per_run_hit_rate():
     d = diff(before, after)
     assert d["delta"] == {"prefix_cache_queries": 1000.0, "prefix_cache_hits": 800.0,
                           "preemptions": 0.0, "requests_waiting": -3.0,
-                          **dict.fromkeys(PIN), "kv_queue_wait_max_s": None}  # stock vLLM: no pin counters
+                          **dict.fromkeys(PIN), "kv_queue_wait_max_s": None,
+                          "kv_pin_chosen_ttl": None}  # stock vLLM: no pin counters
     assert d["prefix_cache_hit_rate"] == 0.8  # not the lifetime 1400/2500
 
 
@@ -133,3 +134,30 @@ def test_reorder_counters_and_longest_wait():
     assert d["kv_queue_wait_max_s"] == 7.25  # the value after the run, max over engines
     stock = diff({}, {"prefix_cache_queries": 1.0})["delta"]
     assert stock["kv_reorder_moved"] is None and stock["kv_queue_wait_max_s"] is None
+
+
+def _ttl_histogram(counts, total, ttl_sum):
+    """Prometheus text for the chosen-T histogram, cumulative like the real one."""
+    lines, cum = [], 0.0
+    for le, n in counts:
+        cum += n
+        lines.append(f'vllm:kv_pin_chosen_ttl_seconds_bucket{{engine="0",le="{le}",model_name="m"}} {cum}')
+    lines.append(f'vllm:kv_pin_chosen_ttl_seconds_count{{engine="0",model_name="m"}} {total}')
+    lines.append(f'vllm:kv_pin_chosen_ttl_seconds_sum{{engine="0",model_name="m"}} {ttl_sum}')
+    lines.append('vllm:kv_pin_chosen_ttl_seconds_created{engine="0",model_name="m"} 1.79e+09')
+    return "\n".join(lines) + "\n"
+
+
+def test_adaptive_skipped_and_chosen_ttl_histogram():
+    before = parse_prometheus(_ttl_histogram([("2.0", 1), ("4.0", 2), ("+Inf", 0)], 3, 9.0)
+                              + 'vllm:kv_pin_skipped_cost_total{engine="0",model_name="m"} 4.0\n')
+    after = parse_prometheus(_ttl_histogram([("2.0", 3), ("4.0", 7), ("+Inf", 0)], 10, 31.5)
+                             + 'vllm:kv_pin_skipped_cost_total{engine="0",model_name="m"} 9.0\n')
+    d = diff(before, after)["delta"]
+    assert d["kv_pin_skipped_cost"] == 5.0
+    # Per-bin counts for this run only: 2 pins at <= 2 s, 5 in (2, 4].
+    assert d["kv_pin_chosen_ttl"] == {"count": 7.0, "sum": 22.5,
+                                      "bins": {"2.0": 2.0, "4.0": 5.0, "+Inf": 0.0}}
+    # Fixed-policy or stock servers: no histogram, no skipped counter.
+    plain = diff({"prefix_cache_queries": 0.0}, {"prefix_cache_queries": 1.0})["delta"]
+    assert plain["kv_pin_chosen_ttl"] is None and plain["kv_pin_skipped_cost"] is None

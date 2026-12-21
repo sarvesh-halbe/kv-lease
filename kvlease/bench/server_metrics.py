@@ -17,7 +17,12 @@ Fields (summed over every label set, e.g. one per engine, unless noted):
   kv_pin_*              counters from our vLLM fork's --kv-pin-ttl: pins created,
                         released (expired, pressure, next turn) and reused, and
                         kv_pin_hit_tokens, the prefix-cache hit tokens that came
-                        from pinned blocks (the rest of prefix_cache_hits did not).
+                        from pinned blocks (the rest of prefix_cache_hits did not),
+                        and kv_pin_skipped_cost, turns --kv-pin-policy adaptive left
+                        unpinned because the waiting a pin would cause outweighed it.
+  kv_pin_chosen_ttl     histogram of the T --kv-pin-policy adaptive gave each pin:
+                        count, sum and per-bin counts (each bin is (previous le, le]),
+                        diffed like the counters. None when the server has none.
   kv_reorder_*          counters from --kv-reorder: requests admitted ahead of an
                         earlier-arriving one (moved), and requests moved ahead of
                         pinned ones by --kv-reorder-max-wait (aged).
@@ -33,6 +38,7 @@ polls them about once a second and summarize_samples() keeps peak and mean.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 
 import aiohttp
@@ -49,6 +55,7 @@ METRICS = {
     "kv_pin_released_next_turn": "vllm:kv_pin_released_next_turn_total",
     "kv_pin_reused": "vllm:kv_pin_reused_total",
     "kv_pin_hit_tokens": "vllm:kv_pin_hit_tokens_total",
+    "kv_pin_skipped_cost": "vllm:kv_pin_skipped_cost_total",
     "kv_reorder_moved": "vllm:kv_reorder_moved_total",
     "kv_reorder_aged": "vllm:kv_reorder_aged_total",
     "kv_queue_wait_max_s": "vllm:kv_queue_wait_max_seconds",
@@ -60,7 +67,10 @@ _DIFFED = ("prefix_cache_queries", "prefix_cache_hits", "preemptions", "requests
 # Fork-only counters: diffed when the server exports them, None otherwise.
 PIN = ("kv_pin_created", "kv_pin_released_expired", "kv_pin_released_pressure",
        "kv_pin_released_next_turn", "kv_pin_reused", "kv_pin_hit_tokens",
-       "kv_reorder_moved", "kv_reorder_aged")
+       "kv_pin_skipped_cost", "kv_reorder_moved", "kv_reorder_aged")
+# Histogram from --kv-pin-policy adaptive, kept as kv_pin_chosen_ttl:{bucket le|count|sum}.
+CHOSEN_TTL = "vllm:kv_pin_chosen_ttl_seconds"
+_LE = re.compile(r'le="([^"]+)"')
 SAMPLED = ("requests_waiting", "kv_cache_usage")
 
 
@@ -73,7 +83,15 @@ def parse_prometheus(text: str) -> dict[str, float]:
             continue
         name_part, _, value = line.rpartition(" ")
         name = name_part.split("{", 1)[0]
-        if name in wanted:
+        if name.startswith(CHOSEN_TTL):
+            part = name[len(CHOSEN_TTL):]
+            le = _LE.search(name_part) if part == "_bucket" else None
+            key = {"_count": "kv_pin_chosen_ttl:count", "_sum": "kv_pin_chosen_ttl:sum"}.get(part)
+            if le:
+                key = f"kv_pin_chosen_ttl:{le.group(1)}"
+            if key:
+                out[key] = out.get(key, 0.0) + float(value)
+        elif name in wanted:
             key, v = wanted[name], float(value)
             if key not in out:
                 out[key] = v
@@ -104,6 +122,7 @@ def diff(before: dict[str, float] | None, after: dict[str, float] | None) -> dic
         delta[k] = after[k] - before[k] if k in before and k in after else None
     # Not a delta: the fork resets it with the prefix cache, which run.py does before each run.
     delta["kv_queue_wait_max_s"] = after.get("kv_queue_wait_max_s")
+    delta["kv_pin_chosen_ttl"] = chosen_ttl_delta(before, after)
     q, h = delta["prefix_cache_queries"], delta["prefix_cache_hits"]
     return {
         "before": before,
@@ -111,6 +130,18 @@ def diff(before: dict[str, float] | None, after: dict[str, float] | None) -> dic
         "delta": delta,
         "prefix_cache_hit_rate": h / q if q > 0 else None,
     }
+
+
+def chosen_ttl_delta(before: dict[str, float], after: dict[str, float]) -> dict | None:
+    """This run's chosen-T histogram: count, sum, and how many pins fell in each
+    bin (previous le, le]. None if the server exports no such histogram."""
+    if "kv_pin_chosen_ttl:count" not in after or "kv_pin_chosen_ttl:count" not in before:
+        return None
+    d = {k.split(":", 1)[1]: after[k] - before.get(k, 0.0) for k in after if k.startswith("kv_pin_chosen_ttl:")}
+    les = sorted((k for k in d if k not in ("count", "sum")), key=float)
+    cum = [d[le] for le in les]
+    bins = {le: c - (cum[i - 1] if i else 0.0) for i, (le, c) in enumerate(zip(les, cum))}
+    return {"count": d["count"], "sum": d["sum"], "bins": bins}
 
 
 async def sample(
