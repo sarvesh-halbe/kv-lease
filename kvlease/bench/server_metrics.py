@@ -25,6 +25,11 @@ Fields (summed over every label set, e.g. one per engine, unless noted):
                         reset, counting requests still waiting; recorded as its
                         value after the run. Fork only, with a pin TTL or reorder.
                         Stock vLLM has none of the fork metrics: None there.
+  cpu_hits              counter, tokens found in the CPU copy of the cache after
+                        missing on the GPU. prefix_cache_hits is GPU only, so with
+                        CPU offloading the real hit rate is total_hit_rate.
+  offload_*             counters, bytes and seconds of KV copied to the CPU (store)
+                        and back (load). None unless --kv-offloading-size is on.
 
 The two gauges only mean something while the run is going, so sample()
 polls them about once a second and summarize_samples() keeps peak and mean.
@@ -52,6 +57,11 @@ METRICS = {
     "kv_reorder_moved": "vllm:kv_reorder_moved_total",
     "kv_reorder_aged": "vllm:kv_reorder_aged_total",
     "kv_queue_wait_max_s": "vllm:kv_queue_wait_max_seconds",
+    "cpu_hits": "vllm:external_prefix_cache_hits_total",
+    "offload_store_bytes": "vllm:kv_offload_store_bytes_total",
+    "offload_load_bytes": "vllm:kv_offload_load_bytes_total",
+    "offload_store_s": "vllm:kv_offload_store_time_total",
+    "offload_load_s": "vllm:kv_offload_load_time_total",
 }
 # How to combine label sets (one per engine). Everything else is summed.
 _USE_MAX = {"kv_cache_usage", "kv_queue_wait_max_s"}
@@ -61,6 +71,8 @@ _DIFFED = ("prefix_cache_queries", "prefix_cache_hits", "preemptions", "requests
 PIN = ("kv_pin_created", "kv_pin_released_expired", "kv_pin_released_pressure",
        "kv_pin_released_next_turn", "kv_pin_reused", "kv_pin_hit_tokens",
        "kv_reorder_moved", "kv_reorder_aged")
+# vLLM exports these only after the first copy, so a missing "before" is zero.
+OFFLOAD = ("offload_store_bytes", "offload_load_bytes", "offload_store_s", "offload_load_s")
 SAMPLED = ("requests_waiting", "kv_cache_usage")
 
 
@@ -104,12 +116,16 @@ def diff(before: dict[str, float] | None, after: dict[str, float] | None) -> dic
         delta[k] = after[k] - before[k] if k in before and k in after else None
     # Not a delta: the fork resets it with the prefix cache, which run.py does before each run.
     delta["kv_queue_wait_max_s"] = after.get("kv_queue_wait_max_s")
+    for k in OFFLOAD:
+        delta[k] = after[k] - before.get(k, 0.0) if k in after else None
+    delta["cpu_hits"] = after.get("cpu_hits", 0.0) - before.get("cpu_hits", 0.0)
     q, h = delta["prefix_cache_queries"], delta["prefix_cache_hits"]
     return {
         "before": before,
         "after": after,
         "delta": delta,
         "prefix_cache_hit_rate": h / q if q > 0 else None,
+        "total_hit_rate": (h + delta["cpu_hits"]) / q if q > 0 else None,  # GPU + CPU
     }
 
 

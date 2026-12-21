@@ -244,6 +244,10 @@ def print_server_metrics(server: dict | None) -> None:
               f" / queries {d['prefix_cache_queries']:.0f} tokens"
               f" (hit rate {'n/a' if rate is None else f'{rate:.1%}'}),"
               f" preemptions {d['preemptions']:.0f}, waiting delta {d['requests_waiting']:+.0f}")
+        if d.get("offload_store_bytes") is not None:
+            print(f"CPU offload this run: stored {d['offload_store_bytes'] / 2**30:.2f} GiB,"
+                  f" loaded {(d['offload_load_bytes'] or 0) / 2**30:.2f} GiB;"
+                  f" CPU hits {d['cpu_hits']:.0f} tokens, GPU + CPU hit rate {server['total_hit_rate']:.1%}")
         if d.get("kv_pin_created") is not None:
             print(f"KV pins this run: created {d['kv_pin_created']:.0f}, reused {d['kv_pin_reused']:.0f};"
                   f" released on expiry {d['kv_pin_released_expired']:.0f},"
