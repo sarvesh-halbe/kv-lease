@@ -101,6 +101,18 @@ def _spread_labels(ys: list[float], min_gap: float) -> list[float]:
     return out
 
 
+def _legend_cols(names: list[str], width: int = 100) -> int:
+    """Most columns (up to 5) whose labels fit in about `width` characters, split the way matplotlib does."""
+    for ncol in range(min(len(names), 5), 1, -1):
+        rows, extra = divmod(len(names), ncol)
+        sizes = [rows + (i < extra) for i in range(ncol)]
+        starts = [sum(sizes[:i]) for i in range(ncol)]
+        cols = [names[s:s + n] for s, n in zip(starts, sizes)]
+        if sum(max(map(len, c)) + 6 for c in cols) <= width:
+            return ncol
+    return 1
+
+
 def plot(data: dict[str, dict[int, list[dict]]], metric: str, path: str | Path, title: str) -> None:
     import matplotlib
     matplotlib.use("Agg")
@@ -153,7 +165,7 @@ def plot(data: dict[str, dict[int, list[dict]]], metric: str, path: str | Path, 
         ax.text(x_end + x_pad, ly, name, color=TEXT, va="center", fontsize=9)
     ax.set_xlim(min(all_a) - x_pad, x_end + x_pad * 6)
 
-    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=min(len(pts), 5), frameon=False,
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=_legend_cols(list(pts)), frameon=False,
               fontsize=9, labelcolor=TEXT, handlelength=1.8, borderaxespad=0.2)
     fig.suptitle(textwrap.fill(title, 88), x=0.01, ha="left", color=TEXT, fontsize=11)
     fig.tight_layout()
