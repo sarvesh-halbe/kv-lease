@@ -91,12 +91,16 @@ def workload_path_for(out: str | Path) -> Path:
 def pick_workload(
     cfg: dict, out: str | Path, agents: int | None = None, workload: str | None = None,
     workload_seed: int = 1, total_jobs: int = 48, like: str = "configs/smoke.json",
+    pause_seed: int | None = None,
 ) -> tuple[Workload, str, bool]:
     """Return (workload, its path, whether it was generated for this run)."""
     if agents is not None and workload is not None:
         raise ValueError("give --agents or --workload, not both")
+    if pause_seed is not None and agents is None:
+        raise ValueError("--pause-seed works only with --agents")
     if agents is not None:
-        w = make_workload(total_jobs, agents, workload_seed, sizes_from_trace(load_jobs(like)), like)
+        w = make_workload(total_jobs, agents, workload_seed, sizes_from_trace(load_jobs(like)), like,
+                          pause_seed)
         path = workload_path_for(out)
         path.parent.mkdir(parents=True, exist_ok=True)
         save_workload(w, path)  # saved before the run, so it survives a crash
@@ -126,6 +130,9 @@ def main() -> None:
     p.add_argument("--workload-seed", type=int, default=1, help="with --agents: seed for the job shapes")
     p.add_argument("--total-jobs", type=int, default=48, help="with --agents: jobs in the shared queue")
     p.add_argument("--like", default="configs/smoke.json", help="with --agents: trace whose sizes to copy")
+    p.add_argument("--pause-seed", type=int,
+                   help="with --agents: redraw only the tool pauses from this seed; "
+                        "default: pauses from the workload seed, as before")
     p.add_argument("--seed", type=int, help="filler-text seed; default: a fresh random seed")
     p.add_argument("--sample-interval", type=float, default=1.0)
     a = p.parse_args()
@@ -133,11 +140,15 @@ def main() -> None:
     cfg = load_run_config(a.config)
     state = check_server(cfg)
     url = f"http://localhost:{cfg['port']}"
-    w, workload, generated = pick_workload(cfg, a.out, a.agents, a.workload,
-                                           a.workload_seed, a.total_jobs, a.like)
+    try:
+        w, workload, generated = pick_workload(cfg, a.out, a.agents, a.workload,
+                                               a.workload_seed, a.total_jobs, a.like, a.pause_seed)
+    except ValueError as e:
+        sys.exit(str(e))
     if generated:
+        pauses = "" if a.pause_seed is None else f", pause seed {a.pause_seed}"
         print(f"generated {w.agents}-agent workload ({len(w.jobs)} jobs, workload seed "
-              f"{a.workload_seed}) -> {workload}")
+              f"{a.workload_seed}{pauses}) -> {workload}")
 
     seed = a.seed if a.seed is not None else secrets.randbelow(2**31)
     if seed in used_seeds(workload):

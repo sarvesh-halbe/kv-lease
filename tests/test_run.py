@@ -100,3 +100,15 @@ def test_pick_workload_sources(tmp_path):
 
     with pytest.raises(ValueError, match="not both"):
         pick_workload(cfg, out, agents=8, workload=path)
+
+
+def test_pause_seed_needs_agents(tmp_path):
+    import pytest
+    from kvlease.bench.run import pick_workload
+    cfg = {"workload": "configs/smoke.json"}
+    with pytest.raises(ValueError, match="only with --agents"):
+        pick_workload(cfg, tmp_path / "x.jsonl", workload="configs/smoke.json", pause_seed=1)
+    w, path, _ = pick_workload(cfg, tmp_path / "y.jsonl", agents=8, total_jobs=12, pause_seed=2)
+    assert w.meta["generator"]["pause_seed"] == 2
+    from kvlease.bench.workload import load_workload
+    assert load_workload(path).jobs == w.jobs  # the redrawn pauses are what gets saved

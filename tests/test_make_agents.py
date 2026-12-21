@@ -38,3 +38,33 @@ def test_every_n_gets_the_same_queue(tmp_path):
     assert back.agents == 8 and back.jobs == ws[8].jobs
     assert back.meta["generator"] == {"script": "python -m kvlease.bench.make_agents", "seed": 5,
                                       "total_jobs": 48, "like": "t.json", **sizes}
+
+
+def test_pause_seed_redraws_only_pauses():
+    sizes = {"turns_per_job": [4, 6], "first_input_tokens": [1041, 1723], "tool_output_tokens": [100, 380],
+             "output_tokens": [41, 119], "tool_seconds_mean": 1.467}
+    base = make_workload(48, 8, seed=1, sizes=sizes, like="t.json")
+    # No pause seed: exactly the workload every earlier run used.
+    assert make_workload(48, 8, seed=1, sizes=sizes, like="t.json", pause_seed=None).jobs == base.jobs
+    assert "pause_seed" not in base.meta["generator"]
+
+    p1 = make_workload(48, 8, seed=1, sizes=sizes, like="t.json", pause_seed=1)
+    p2 = make_workload(48, 8, seed=1, sizes=sizes, like="t.json", pause_seed=2)
+    assert p1.meta["generator"] == {**base.meta["generator"], "pause_seed": 1}
+    assert make_workload(48, 8, seed=1, sizes=sizes, like="t.json", pause_seed=1).jobs == p1.jobs
+
+    def strip(jobs):  # everything but the pauses
+        return [(j.job_id, [(t.new_input_tokens, t.output_tokens) for t in j.turns]) for j in jobs]
+
+    def pauses(jobs):
+        return [t.tool_seconds for j in jobs for t in j.turns]
+
+    assert strip(p1.jobs) == strip(p2.jobs) == strip(base.jobs)
+    assert pauses(p1.jobs) != pauses(base.jobs) and pauses(p1.jobs) != pauses(p2.jobs)
+    for jobs in (p1.jobs, p2.jobs):
+        for j in jobs:  # pause only between turns
+            assert j.turns[-1].tool_seconds == 0.0 and all(t.tool_seconds > 0 for t in j.turns[:-1])
+
+    many = make_workload(2000, 8, seed=1, sizes=sizes, like="t.json", pause_seed=3)
+    xs = [x for x in pauses(many.jobs) if x > 0]
+    assert abs(sum(xs) / len(xs) - 1.467) < 0.05
