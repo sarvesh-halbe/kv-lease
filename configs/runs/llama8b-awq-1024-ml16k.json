@@ -1,0 +1,9 @@
+{
+  "name": "llama8b-awq-1024-ml16k",
+  "model": "hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4",
+  "port": 8000,
+  "gpu_memory_utilization": 0.85,
+  "num_gpu_blocks": 1024,
+  "max_model_len": 16384,
+  "workload": "configs/longctx.json"
+}
