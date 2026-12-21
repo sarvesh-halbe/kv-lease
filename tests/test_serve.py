@@ -78,6 +78,10 @@ def test_fork_config_uses_its_venv_and_pin_flags(tmp_path):
     assert cmd[cmd.index("--kv-pin-ttl") + 1] == "2.0"
     assert "--kv-reorder" not in cmd
     assert "--kv-reorder" in build_command({**cfg, "kv_reorder": True})
+    assert "--kv-reorder-max-wait" not in cmd
+    r = build_command({**cfg, "kv_reorder": True, "kv_reorder_max_wait": 0.0})
+    assert r[r.index("--kv-reorder-max-wait") + 1] == "0.0"
+    assert server_settings({**cfg, "kv_reorder_max_wait": 0.0})["kv_reorder_max_wait"] == 0.0
     assert server_settings(cfg)["kv_pin_ttl"] == 2.0 and server_settings(cfg)["venv"] == str(venv)
     env = server_env(cfg)
     assert env["CUDA_HOME"] == str(venv / "cuda13") and env["PATH"].startswith(str(venv / "bin"))

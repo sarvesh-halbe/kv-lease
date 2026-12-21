@@ -18,7 +18,13 @@ Fields (summed over every label set, e.g. one per engine, unless noted):
                         released (expired, pressure, next turn) and reused, and
                         kv_pin_hit_tokens, the prefix-cache hit tokens that came
                         from pinned blocks (the rest of prefix_cache_hits did not).
-                        Stock vLLM has none, so their deltas are None there.
+  kv_reorder_*          counters from --kv-reorder: requests admitted ahead of an
+                        earlier-arriving one (moved), and requests moved ahead of
+                        pinned ones by --kv-reorder-max-wait (aged).
+  kv_queue_wait_max_s   gauge, the longest queue wait since the last prefix cache
+                        reset, counting requests still waiting; recorded as its
+                        value after the run. Fork only, with a pin TTL or reorder.
+                        Stock vLLM has none of the fork metrics: None there.
 
 The two gauges only mean something while the run is going, so sample()
 polls them about once a second and summarize_samples() keeps peak and mean.
@@ -43,14 +49,18 @@ METRICS = {
     "kv_pin_released_next_turn": "vllm:kv_pin_released_next_turn_total",
     "kv_pin_reused": "vllm:kv_pin_reused_total",
     "kv_pin_hit_tokens": "vllm:kv_pin_hit_tokens_total",
+    "kv_reorder_moved": "vllm:kv_reorder_moved_total",
+    "kv_reorder_aged": "vllm:kv_reorder_aged_total",
+    "kv_queue_wait_max_s": "vllm:kv_queue_wait_max_seconds",
 }
 # How to combine label sets (one per engine). Everything else is summed.
-_USE_MAX = {"kv_cache_usage"}
+_USE_MAX = {"kv_cache_usage", "kv_queue_wait_max_s"}
 # Only these get a before/after delta; the gauges are covered by sampling.
 _DIFFED = ("prefix_cache_queries", "prefix_cache_hits", "preemptions", "requests_waiting")
 # Fork-only counters: diffed when the server exports them, None otherwise.
 PIN = ("kv_pin_created", "kv_pin_released_expired", "kv_pin_released_pressure",
-       "kv_pin_released_next_turn", "kv_pin_reused", "kv_pin_hit_tokens")
+       "kv_pin_released_next_turn", "kv_pin_reused", "kv_pin_hit_tokens",
+       "kv_reorder_moved", "kv_reorder_aged")
 SAMPLED = ("requests_waiting", "kv_cache_usage")
 
 
@@ -92,6 +102,8 @@ def diff(before: dict[str, float] | None, after: dict[str, float] | None) -> dic
     delta = {k: after.get(k, 0.0) - before.get(k, 0.0) for k in _DIFFED}
     for k in PIN:
         delta[k] = after[k] - before[k] if k in before and k in after else None
+    # Not a delta: the fork resets it with the prefix cache, which run.py does before each run.
+    delta["kv_queue_wait_max_s"] = after.get("kv_queue_wait_max_s")
     q, h = delta["prefix_cache_queries"], delta["prefix_cache_hits"]
     return {
         "before": before,

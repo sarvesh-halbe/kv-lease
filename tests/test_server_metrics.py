@@ -42,7 +42,7 @@ def test_diff_gives_per_run_hit_rate():
     d = diff(before, after)
     assert d["delta"] == {"prefix_cache_queries": 1000.0, "prefix_cache_hits": 800.0,
                           "preemptions": 0.0, "requests_waiting": -3.0,
-                          **dict.fromkeys(PIN)}  # stock vLLM: no pin counters
+                          **dict.fromkeys(PIN), "kv_queue_wait_max_s": None}  # stock vLLM: no pin counters
     assert d["prefix_cache_hit_rate"] == 0.8  # not the lifetime 1400/2500
 
 
@@ -118,3 +118,18 @@ def test_pin_counters_parsed_and_diffed():
     # A fork built before kv_pin_hit_tokens existed: that one delta is None.
     old = {k: v for k, v in after.items() if k != "kv_pin_hit_tokens"}
     assert diff(before, old)["delta"]["kv_pin_hit_tokens"] is None
+
+
+def test_reorder_counters_and_longest_wait():
+    before = parse_prometheus('vllm:kv_reorder_moved_total{engine="0",model_name="m"} 3.0\n'
+                              'vllm:kv_reorder_aged_total{engine="0",model_name="m"} 0.0\n'
+                              'vllm:kv_queue_wait_max_seconds{engine="0",model_name="m"} 0.0\n')
+    after = parse_prometheus('vllm:kv_reorder_moved_total{engine="0",model_name="m"} 10.0\n'
+                             'vllm:kv_reorder_aged_total{engine="0",model_name="m"} 2.0\n'
+                             'vllm:kv_queue_wait_max_seconds{engine="0",model_name="m"} 4.5\n'
+                             'vllm:kv_queue_wait_max_seconds{engine="1",model_name="m"} 7.25\n')
+    d = diff(before, after)["delta"]
+    assert (d["kv_reorder_moved"], d["kv_reorder_aged"]) == (7.0, 2.0)
+    assert d["kv_queue_wait_max_s"] == 7.25  # the value after the run, max over engines
+    stock = diff({}, {"prefix_cache_queries": 1.0})["delta"]
+    assert stock["kv_reorder_moved"] is None and stock["kv_queue_wait_max_s"] is None

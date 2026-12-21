@@ -16,7 +16,8 @@ Optional keys for our vLLM fork (sarvesh-halbe/vllm-kvlease), left out for stock
 
       "venv": "~/kvlease-ttl-env",     # run that venv's vllm, with its CUDA_HOME
       "kv_pin_ttl": 2.0,               # --kv-pin-ttl seconds (0 = off)
-      "kv_reorder": false              # --kv-reorder (a no-op for now)
+      "kv_reorder": false,             # --kv-reorder: pinned jobs first, then job-level FCFS
+      "kv_reorder_max_wait": 0.0       # --kv-reorder-max-wait seconds (0 = off)
 
 The server is started in dev mode (VLLM_SERVER_DEV_MODE=1) so that
 POST /reset_prefix_cache exists, and in the background with its log in
@@ -53,7 +54,7 @@ REQUIRED = ("name", "model", "port", "gpu_memory_utilization", "workload")
 SERVER_KEYS = ("model", "port", "gpu_memory_utilization", "num_gpu_blocks", "max_model_len")
 # Fork-only keys: part of the server settings only when set, so stock configs
 # and the state files of stock servers stay as they were.
-FORK_KEYS = ("venv", "kv_pin_ttl", "kv_reorder")
+FORK_KEYS = ("venv", "kv_pin_ttl", "kv_reorder", "kv_reorder_max_wait")
 
 
 def load_run_config(path: str | Path) -> dict:
@@ -113,6 +114,8 @@ def build_command(cfg: dict) -> list[str]:
         cmd += ["--kv-pin-ttl", str(cfg["kv_pin_ttl"])]
     if cfg.get("kv_reorder"):
         cmd += ["--kv-reorder"]
+    if cfg.get("kv_reorder_max_wait") is not None:
+        cmd += ["--kv-reorder-max-wait", str(cfg["kv_reorder_max_wait"])]
     return cmd
 
 

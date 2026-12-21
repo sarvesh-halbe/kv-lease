@@ -253,6 +253,10 @@ def print_server_metrics(server: dict | None) -> None:
                 pinned = d["kv_pin_hit_tokens"]
                 print(f"prefix-cache hit tokens from pinned blocks {pinned:.0f},"
                       f" from unpinned blocks {d['prefix_cache_hits'] - pinned:.0f}")
+        if d.get("kv_queue_wait_max_s") is not None:
+            moved, aged = d.get("kv_reorder_moved"), d.get("kv_reorder_aged")
+            order = "" if moved is None else f"queue reorder: moved {moved:.0f}, aged {aged:.0f}; "
+            print(f"{order}longest queue wait {d['kv_queue_wait_max_s']:.2f} s")
         dur = server["during"]
         if dur:
             w, kv = dur["requests_waiting"], dur["kv_cache_usage"]
