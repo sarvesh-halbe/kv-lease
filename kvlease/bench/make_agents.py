@@ -19,6 +19,11 @@ from its own random stream, keeping every job, turn count, token size and
 prompt. Without one, the pauses come from the workload seed's stream, as in
 every run before pause seeds existed.
 
+--pause-dist mix (needs a pause seed) draws each pause from a two-part mix
+instead: 70% exponential with mean 0.3 s, 30% with mean 4.2 s, so the overall
+mean stays 1.47 s but short and long tool calls are separate. The default,
+exp, is the single exponential above.
+
 Usage (repo root):
     python -m kvlease.bench.make_agents --seed 1 --total-jobs 48 --agents 4 8 12 16
     # writes configs/agents-4.json, agents-8.json, agents-12.json, agents-16.json
@@ -47,19 +52,40 @@ def sizes_from_trace(jobs: list[Job]) -> dict:
     }
 
 
-def redraw_pauses(jobs: list[Job], pause_seed: int, mean_s: float) -> None:
-    """Give every non-last turn a new exponential pause with mean mean_s; last turns stay 0."""
+# --pause-dist mix: (share, mean seconds) of each exponential part. Mean 0.7*0.3 + 0.3*4.2 = 1.47 s.
+PAUSE_MIX = ((0.7, 0.3), (0.3, 4.2))
+PAUSE_DISTS = ("exp", "mix")
+
+
+def redraw_pauses(jobs: list[Job], pause_seed: int, mean_s: float, dist: str = "exp") -> None:
+    """Give every non-last turn a new pause from the pause seed; last turns stay 0.
+    exp: exponential with mean mean_s. mix: pick a PAUSE_MIX part by its share,
+    then draw from that part's exponential (mean_s is not used)."""
+    if dist not in PAUSE_DISTS:
+        raise ValueError(f"unknown pause distribution {dist!r}")
     rng = random.Random(f"pause-{pause_seed}")
     for j in jobs:
         for t in j.turns[:-1]:
-            t.tool_seconds = rng.expovariate(1.0 / mean_s)
+            if dist == "exp":
+                t.tool_seconds = rng.expovariate(1.0 / mean_s)
+            else:
+                u, mean = rng.random(), PAUSE_MIX[-1][1]
+                for share, m in PAUSE_MIX:
+                    if u < share:
+                        mean = m
+                        break
+                    u -= share
+                t.tool_seconds = rng.expovariate(1.0 / mean)
 
 
 def make_workload(
     total_jobs: int, n_agents: int, seed: int, sizes: dict, like: str, pause_seed: int | None = None,
+    pause_dist: str = "exp",
 ) -> Workload:
     if n_agents < 1:
         raise ValueError("need at least one agent")
+    if pause_dist != "exp" and pause_seed is None:
+        raise ValueError("--pause-dist other than exp needs --pause-seed")
     # jobs_per_second only sets arrival_s, which closed loop ignores; zero it to avoid confusion.
     jobs = synthetic_jobs(total_jobs, jobs_per_second=1.0, seed=seed,
                           **{k: tuple(v) if isinstance(v, list) else v for k, v in sizes.items()})
@@ -68,8 +94,11 @@ def make_workload(
     generator = {"script": "python -m kvlease.bench.make_agents", "seed": seed,
                  "total_jobs": total_jobs, "like": like, **sizes}
     if pause_seed is not None:
-        redraw_pauses(jobs, pause_seed, sizes["tool_seconds_mean"])
+        redraw_pauses(jobs, pause_seed, sizes["tool_seconds_mean"], pause_dist)
         generator["pause_seed"] = pause_seed
+        if pause_dist != "exp":  # exp records nothing new, so older files still match
+            generator["pause_dist"] = pause_dist
+            generator["pause_mix"] = [{"share": sh, "mean_s": m} for sh, m in PAUSE_MIX]
     meta = {
         "generator": generator,
         "arrival": {"mode": "closed_loop", "agents": n_agents, "queue": "shared, in job order",
@@ -85,11 +114,13 @@ def main() -> None:
     p.add_argument("--agents", type=int, nargs="+", default=[4, 8, 12, 16])
     p.add_argument("--like", default="configs/smoke.json", help="trace whose size ranges to copy")
     p.add_argument("--pause-seed", type=int, help="redraw only the tool pauses from this seed")
+    p.add_argument("--pause-dist", choices=PAUSE_DISTS, default="exp",
+                   help="with --pause-seed: exp (default) or mix (70%% mean 0.3 s, 30%% mean 4.2 s)")
     p.add_argument("--out-dir", default="configs")
     a = p.parse_args()
     sizes = sizes_from_trace(load_jobs(a.like))
     for n in a.agents:
-        w = make_workload(a.total_jobs, n, a.seed, sizes, a.like, a.pause_seed)
+        w = make_workload(a.total_jobs, n, a.seed, sizes, a.like, a.pause_seed, a.pause_dist)
         path = Path(a.out_dir) / f"agents-{n}.json"
         save_workload(w, path)
         print(f"wrote {path}: {n} agents sharing a queue of {a.total_jobs} jobs")

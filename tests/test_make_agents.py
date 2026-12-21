@@ -1,5 +1,7 @@
 """N-agent workloads: same jobs in the same queue order for every N, sizes copied from the trace."""
 
+import pytest
+
 from kvlease.bench.make_agents import make_workload, sizes_from_trace
 from kvlease.bench.workload import Job, Turn, load_workload, save_workload
 
@@ -68,3 +70,38 @@ def test_pause_seed_redraws_only_pauses():
     many = make_workload(2000, 8, seed=1, sizes=sizes, like="t.json", pause_seed=3)
     xs = [x for x in pauses(many.jobs) if x > 0]
     assert abs(sum(xs) / len(xs) - 1.467) < 0.05
+
+
+def test_pause_mix_keeps_jobs_and_mean_and_splits_short_from_long():
+    sizes = {"turns_per_job": [4, 6], "first_input_tokens": [1041, 1723], "tool_output_tokens": [100, 380],
+             "output_tokens": [41, 119], "tool_seconds_mean": 1.467}
+    exp1 = make_workload(48, 8, seed=1, sizes=sizes, like="t.json", pause_seed=1)
+    # The default is the single exponential, recorded exactly as before.
+    assert make_workload(48, 8, seed=1, sizes=sizes, like="t.json", pause_seed=1, pause_dist="exp").jobs == exp1.jobs
+    assert "pause_dist" not in exp1.meta["generator"]
+    with pytest.raises(ValueError):  # drawn from the pause seed, so it needs one
+        make_workload(48, 8, seed=1, sizes=sizes, like="t.json", pause_dist="mix")
+
+    mix1 = make_workload(48, 8, seed=1, sizes=sizes, like="t.json", pause_seed=1, pause_dist="mix")
+    g = mix1.meta["generator"]
+    assert g["pause_dist"] == "mix" and g["pause_seed"] == 1
+    assert g["pause_mix"] == [{"share": 0.7, "mean_s": 0.3}, {"share": 0.3, "mean_s": 4.2}]
+    again = make_workload(48, 8, seed=1, sizes=sizes, like="t.json", pause_seed=1, pause_dist="mix")
+    assert again.jobs == mix1.jobs  # same pause seed, same pauses
+
+    def shape(jobs):
+        return [(j.job_id, [(t.new_input_tokens, t.output_tokens) for t in j.turns]) for j in jobs]
+
+    assert shape(mix1.jobs) == shape(exp1.jobs)
+    for j in mix1.jobs:
+        assert j.turns[-1].tool_seconds == 0.0 and all(t.tool_seconds > 0 for t in j.turns[:-1])
+
+    many = make_workload(4000, 8, seed=1, sizes=sizes, like="t.json", pause_seed=2, pause_dist="mix")
+    xs = [t.tool_seconds for j in many.jobs for t in j.turns[:-1]]
+    assert abs(sum(xs) / len(xs) - 1.47) < 0.06
+    # More very short and more very long pauses than one exponential with the same mean.
+    one = make_workload(4000, 8, seed=1, sizes=sizes, like="t.json", pause_seed=2)
+    ys = [t.tool_seconds for j in one.jobs for t in j.turns[:-1]]
+    share = lambda v, f: sum(map(f, v)) / len(v)
+    assert share(xs, lambda x: x < 0.3) > share(ys, lambda x: x < 0.3) + 0.15
+    assert share(xs, lambda x: x > 6) > share(ys, lambda x: x > 6) + 0.03

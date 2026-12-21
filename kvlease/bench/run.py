@@ -47,7 +47,7 @@ from pathlib import Path
 
 import aiohttp
 
-from kvlease.bench.make_agents import make_workload, sizes_from_trace
+from kvlease.bench.make_agents import PAUSE_DISTS, make_workload, sizes_from_trace
 from kvlease.bench.metrics import first_turn_hit_rate, summarize
 from kvlease.bench.replay import print_server_metrics, replay
 from kvlease.bench.serve import RESULTS, load_run_config, read_state, server_settings
@@ -91,7 +91,7 @@ def workload_path_for(out: str | Path) -> Path:
 def pick_workload(
     cfg: dict, out: str | Path, agents: int | None = None, workload: str | None = None,
     workload_seed: int = 1, total_jobs: int = 48, like: str = "configs/smoke.json",
-    pause_seed: int | None = None,
+    pause_seed: int | None = None, pause_dist: str = "exp",
 ) -> tuple[Workload, str, bool]:
     """Return (workload, its path, whether it was generated for this run)."""
     if agents is not None and workload is not None:
@@ -100,7 +100,7 @@ def pick_workload(
         raise ValueError("--pause-seed works only with --agents")
     if agents is not None:
         w = make_workload(total_jobs, agents, workload_seed, sizes_from_trace(load_jobs(like)), like,
-                          pause_seed)
+                          pause_seed, pause_dist)
         path = workload_path_for(out)
         path.parent.mkdir(parents=True, exist_ok=True)
         save_workload(w, path)  # saved before the run, so it survives a crash
@@ -133,6 +133,9 @@ def main() -> None:
     p.add_argument("--pause-seed", type=int,
                    help="with --agents: redraw only the tool pauses from this seed; "
                         "default: pauses from the workload seed, as before")
+    p.add_argument("--pause-dist", choices=PAUSE_DISTS, default="exp",
+                   help="with --pause-seed: exp (default, one exponential) or mix "
+                        "(70%% mean 0.3 s, 30%% mean 4.2 s)")
     p.add_argument("--seed", type=int, help="filler-text seed; default: a fresh random seed")
     p.add_argument("--sample-interval", type=float, default=1.0)
     a = p.parse_args()
@@ -142,11 +145,14 @@ def main() -> None:
     url = f"http://localhost:{cfg['port']}"
     try:
         w, workload, generated = pick_workload(cfg, a.out, a.agents, a.workload,
-                                               a.workload_seed, a.total_jobs, a.like, a.pause_seed)
+                                               a.workload_seed, a.total_jobs, a.like, a.pause_seed,
+                                               a.pause_dist)
     except ValueError as e:
         sys.exit(str(e))
     if generated:
         pauses = "" if a.pause_seed is None else f", pause seed {a.pause_seed}"
+        if a.pause_dist != "exp":
+            pauses += f", {a.pause_dist} pauses"
         print(f"generated {w.agents}-agent workload ({len(w.jobs)} jobs, workload seed "
               f"{a.workload_seed}{pauses}) -> {workload}")
 
