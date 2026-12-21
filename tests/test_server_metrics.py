@@ -7,7 +7,7 @@ import time
 import aiohttp
 from aiohttp import web
 
-from kvlease.bench.server_metrics import PIN, diff, parse_prometheus, sample, summarize_samples
+from kvlease.bench.server_metrics import OFFLOAD, PIN, diff, parse_prometheus, sample, summarize_samples
 
 
 def _free_port() -> int:
@@ -42,7 +42,7 @@ def test_diff_gives_per_run_hit_rate():
     d = diff(before, after)
     assert d["delta"] == {"prefix_cache_queries": 1000.0, "prefix_cache_hits": 800.0,
                           "preemptions": 0.0, "requests_waiting": -3.0,
-                          **dict.fromkeys(PIN), "kv_queue_wait_max_s": None,
+                          **dict.fromkeys(PIN + OFFLOAD), "cpu_hits": 0.0, "kv_queue_wait_max_s": None,
                           "kv_pin_chosen_ttl": None}  # stock vLLM: no pin counters
     assert d["prefix_cache_hit_rate"] == 0.8  # not the lifetime 1400/2500
 

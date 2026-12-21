@@ -143,6 +143,8 @@ def summarize(path: str | Path) -> dict:
         "in_flight_requests": in_flight(request_spans),
         "server": None if server is None or "delta" not in server else {
             **server["delta"], "prefix_cache_hit_rate": server["prefix_cache_hit_rate"],
+            # Results from before CPU offloading have only GPU hits.
+            "total_hit_rate": server.get("total_hit_rate", server["prefix_cache_hit_rate"]),
             "during": server.get("during")},
         "run": None if run is None else {
             "seed": run["seed"], **run["server"], "kv_blocks": run["kv_cache"]["kv_blocks"]},

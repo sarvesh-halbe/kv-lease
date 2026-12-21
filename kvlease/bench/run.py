@@ -56,11 +56,14 @@ from kvlease.bench.workload import Workload, load_jobs, load_workload, save_work
 FIRST_TURN_WARN = 0.05
 
 
-async def reset_prefix_cache(url: str, attempts: int = 10, wait_s: float = 1.0) -> None:
-    """Reset the server's prefix cache, or raise. vLLM refuses while blocks are held, so retry."""
+async def reset_prefix_cache(url: str, attempts: int = 10, wait_s: float = 1.0,
+                             cpu_too: bool = False) -> None:
+    """Reset the server's prefix cache, or raise. vLLM refuses while blocks are held, so retry.
+    cpu_too also empties the CPU copy a server with kv_offloading_size keeps."""
+    query = "?reset_external=true" if cpu_too else ""
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
         for _ in range(attempts):
-            async with session.post(f"{url}/reset_prefix_cache") as resp:
+            async with session.post(f"{url}/reset_prefix_cache{query}") as resp:
                 if resp.status == 404:
                     raise RuntimeError("POST /reset_prefix_cache is 404: server is not in dev mode "
                                        "(start it with serve.py, which sets VLLM_SERVER_DEV_MODE=1)")
@@ -161,7 +164,7 @@ def main() -> None:
         print(f"WARNING: seed {seed} was already used with {workload}; "
               f"prompts will repeat an earlier run", file=sys.stderr)
 
-    asyncio.run(reset_prefix_cache(url))
+    asyncio.run(reset_prefix_cache(url, cpu_too=bool(cfg.get("kv_offloading_size"))))
     print(f"prefix cache reset; seed {seed}")
 
     started = datetime.now().isoformat(timespec="seconds")
