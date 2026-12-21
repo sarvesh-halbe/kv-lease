@@ -4,7 +4,7 @@
   "port": 8000,
   "gpu_memory_utilization": 0.85,
   "num_gpu_blocks": 1024,
-  "max_model_len": 16384,
+  "max_model_len": 16368,
   "workload": "configs/longctx.json",
   "venv": "~/kvlease-ttl-env",
   "kv_pin_ttl": 2.0,
