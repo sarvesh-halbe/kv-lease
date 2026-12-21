@@ -12,6 +12,11 @@ A run config is a small JSON file naming the server settings and the workload:
       "workload": "configs/smoke.json"
     }
 
+Optional key for stock vLLM and the fork:
+
+      "kv_offloading_size": 20         # --kv-offloading-size GiB: keep a copy of KV
+                                       # blocks in CPU RAM (left out = off)
+
 Optional keys for our vLLM fork (sarvesh-halbe/vllm-kvlease), left out for stock:
 
       "venv": "~/kvlease-ttl-env",     # run that venv's vllm, with its CUDA_HOME
@@ -52,9 +57,9 @@ RESULTS = Path("results")
 REQUIRED = ("name", "model", "port", "gpu_memory_utilization", "workload")
 # The keys that define the server. A running server must match these exactly.
 SERVER_KEYS = ("model", "port", "gpu_memory_utilization", "num_gpu_blocks", "max_model_len")
-# Fork-only keys: part of the server settings only when set, so stock configs
-# and the state files of stock servers stay as they were.
-FORK_KEYS = ("venv", "kv_pin_ttl", "kv_reorder", "kv_reorder_max_wait")
+# Optional keys (all but the first are fork-only): part of the server settings only
+# when set, so stock configs and the state files of stock servers stay as they were.
+FORK_KEYS = ("kv_offloading_size", "venv", "kv_pin_ttl", "kv_reorder", "kv_reorder_max_wait")
 
 
 def load_run_config(path: str | Path) -> dict:
@@ -110,6 +115,8 @@ def build_command(cfg: dict) -> list[str]:
         cmd += ["--max-model-len", str(cfg["max_model_len"])]
     if cfg.get("num_gpu_blocks") is not None:
         cmd += ["--num-gpu-blocks-override", str(cfg["num_gpu_blocks"])]
+    if cfg.get("kv_offloading_size") is not None:
+        cmd += ["--kv-offloading-size", str(cfg["kv_offloading_size"])]
     if cfg.get("kv_pin_ttl") is not None:
         cmd += ["--kv-pin-ttl", str(cfg["kv_pin_ttl"])]
     if cfg.get("kv_reorder"):
