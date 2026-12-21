@@ -85,5 +85,10 @@ def test_fork_config_uses_its_venv_and_pin_flags(tmp_path):
     assert server_settings(cfg)["kv_pin_ttl"] == 2.0 and server_settings(cfg)["venv"] == str(venv)
     env = server_env(cfg)
     assert env["CUDA_HOME"] == str(venv / "cuda13") and env["PATH"].startswith(str(venv / "bin"))
+    assert "--kv-pin-policy" not in cmd and "--kv-pin-ttl-max" not in cmd
+    ad = build_command({**cfg, "kv_pin_policy": "adaptive", "kv_pin_ttl_max": 4.0})
+    assert ad[ad.index("--kv-pin-policy") + 1] == "adaptive"
+    assert ad[ad.index("--kv-pin-ttl-max") + 1] == "4.0"
+    assert server_settings({**cfg, "kv_pin_policy": "adaptive"})["kv_pin_policy"] == "adaptive"
     # T=0 is still passed explicitly, so the fork runs with pinning off.
     assert build_command({**cfg, "kv_pin_ttl": 0})[-2:] == ["--kv-pin-ttl", "0"]

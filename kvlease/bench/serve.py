@@ -54,7 +54,7 @@ REQUIRED = ("name", "model", "port", "gpu_memory_utilization", "workload")
 SERVER_KEYS = ("model", "port", "gpu_memory_utilization", "num_gpu_blocks", "max_model_len")
 # Fork-only keys: part of the server settings only when set, so stock configs
 # and the state files of stock servers stay as they were.
-FORK_KEYS = ("venv", "kv_pin_ttl", "kv_reorder", "kv_reorder_max_wait")
+FORK_KEYS = ("venv", "kv_pin_ttl", "kv_pin_policy", "kv_pin_ttl_max", "kv_reorder", "kv_reorder_max_wait")
 
 
 def load_run_config(path: str | Path) -> dict:
@@ -112,6 +112,10 @@ def build_command(cfg: dict) -> list[str]:
         cmd += ["--num-gpu-blocks-override", str(cfg["num_gpu_blocks"])]
     if cfg.get("kv_pin_ttl") is not None:
         cmd += ["--kv-pin-ttl", str(cfg["kv_pin_ttl"])]
+    if cfg.get("kv_pin_policy") is not None:
+        cmd += ["--kv-pin-policy", cfg["kv_pin_policy"]]
+    if cfg.get("kv_pin_ttl_max") is not None:
+        cmd += ["--kv-pin-ttl-max", str(cfg["kv_pin_ttl_max"])]
     if cfg.get("kv_reorder"):
         cmd += ["--kv-reorder"]
     if cfg.get("kv_reorder_max_wait") is not None:
