@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import textwrap
 from collections import defaultdict
 from pathlib import Path
 
@@ -136,7 +137,7 @@ def plot(data: dict[str, dict[int, list[dict]]], metric: str, path: str | Path, 
 
     ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=min(len(pts), 5), frameon=False,
               fontsize=9, labelcolor=TEXT, handlelength=1.8, borderaxespad=0.2)
-    fig.suptitle(title, x=0.01, ha="left", color=TEXT, fontsize=11)
+    fig.suptitle(textwrap.fill(title, 88), x=0.01, ha="left", color=TEXT, fontsize=11)
     fig.tight_layout()
     fig.savefig(path, facecolor="white")
     plt.close(fig)
