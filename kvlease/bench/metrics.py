@@ -130,7 +130,8 @@ def summarize(path: str | Path) -> dict:
 
     def stats(xs: list[float]) -> dict:
         return {"mean": sum(xs) / len(xs) if xs else float("nan"),
-                "p50": percentile(xs, 50), "p95": percentile(xs, 95), "p99": percentile(xs, 99)}
+                "p50": percentile(xs, 50), "p95": percentile(xs, 95), "p99": percentile(xs, 99),
+                "max": max(xs) if xs else float("nan")}
 
     return {
         "jobs": len(by_job), "completed": len(jct), "failed": failed, "turns": len(rows),

@@ -181,6 +181,9 @@ def main() -> None:
     print_server_metrics(server)
     s = summarize(a.out)
     ag, rq = s["in_flight_agents"], s["in_flight_requests"]
+    t = s["ttft_s"]
+    print(f"TTFT mean {t['mean'] * 1000:.0f} ms, p95 {t['p95'] * 1000:.0f} ms, "
+          f"longest {t['max'] * 1000:.0f} ms (client side, includes queue wait)")
     if ag:
         full = (f", all {ag['n']} in flight {ag['all_in_flight_fraction']:.0%} of the run"
                 if "n" in ag else "")
