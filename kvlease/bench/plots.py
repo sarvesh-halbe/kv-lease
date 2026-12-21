@@ -13,6 +13,9 @@ Usage (repo root; needs the plots extra: pip install -e .[plots]):
 Configs are drawn in the order their first file appears on the command line.
 Hit rate is the server's per-run prefix-cache hit rate (from /metrics), and
 waiting mean is the mean of the ~1 s samples of vllm:num_requests_waiting.
+For a config run with CPU offloading (kv_offloading_size), hit rate is
+total_hit_rate instead, GPU + CPU hits, and its line is labelled "(GPU + CPU)":
+the GPU-only rate can fall when offloading is on.
 """
 
 from __future__ import annotations
@@ -25,9 +28,19 @@ from pathlib import Path
 
 from kvlease.bench.metrics import summarize
 
+def offloaded(s: dict) -> bool:
+    """Whether a run summary's server kept a CPU copy of the KV cache."""
+    return bool((s.get("run") or {}).get("kv_offloading_size"))
+
+
+def hit_rate(s: dict) -> float:
+    srv = s["server"]
+    return 100 * (srv["total_hit_rate"] if offloaded(s) else srv["prefix_cache_hit_rate"])
+
+
 METRICS = {
     "throughput": ("Throughput (jobs/s)", lambda s: s["throughput_jobs_per_s"]),
-    "hit-rate": ("Prefix-cache hit rate (%)", lambda s: 100 * s["server"]["prefix_cache_hit_rate"]),
+    "hit-rate": ("Prefix-cache hit rate (%)", hit_rate),
     "waiting-mean": ("Waiting requests, mean",
                      lambda s: s["server"]["during"]["requests_waiting"]["mean"]),
 }
@@ -97,6 +110,11 @@ def plot(data: dict[str, dict[int, list[dict]]], metric: str, path: str | Path, 
         raise ValueError(f"at most {len(SERIES)} configs per plot")
     ylabel = METRICS[metric][0]
     pts = series(data, metric)
+    if metric == "hit-rate":  # offload configs plot GPU + CPU hits; say so on their lines
+        cpu = {n for n, by_a in data.items() if any(offloaded(s) for runs in by_a.values() for s in runs)}
+        pts = {(f"{n} (GPU + CPU)" if n in cpu else n): p for n, p in pts.items()}
+        if cpu:
+            ylabel = "Prefix-cache hit rate (%), GPU + CPU where offloaded"
     all_a = sorted({a for p in pts.values() for a, *_ in p})
 
     plt.rcParams.update({"font.size": 10, "font.family": "sans-serif"})

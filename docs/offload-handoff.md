@@ -21,7 +21,7 @@ Each differs from its base config only in the name and `kv_offloading_size`.
 ## Reading results
 
 Compare `total_hit_rate` (GPU + CPU), not `prefix_cache_hit_rate`: that one counts GPU hits only and
-can fall when offloading is on. `plots.py` still plots the GPU-only rate.
+can fall when offloading is on. `plots.py` plots `total_hit_rate` for offload runs and labels those lines "(GPU + CPU)".
 
 `offload_store_bytes` and `offload_load_bytes` are the bytes copied to the CPU and back. With
 offloading, the longest queue wait includes time spent loading from the CPU, and `kv_reorder_moved`
