@@ -86,6 +86,17 @@ prefix-cache hits minus that.
 | T = 2 | 11.0% (10.9–11.2) | 470,265 (469,126–470,836) | 12.19 (12.16–12.20) | 12,965 (12,808–13,044) | 76.57 (75.87–76.91) | 102.72 (99.88–104.14) | 0.199 (0.197–0.201) |
 | T = 4 | 8.7% (8.7–8.7) | 482,291 (482,288–482,293) | 12.62 (12.62–12.62) | 14,758 (14,758–14,758) | 84.84 (84.84–84.84) | 113.11 (113.10–113.12) | 0.178 (0.178–0.178) |
 
+### Plots
+
+Means over the three runs per cell (stock: the three workload-seed-1 runs of `m3-sweep-1.md`),
+with min–max bars. Made with `python -m kvlease.bench.plots`.
+
+![Throughput vs agents](ttl-sweep-2-throughput.png)
+
+![Prefix-cache hit rate vs agents](ttl-sweep-2-hit-rate.png)
+
+![Waiting requests, mean, vs agents](ttl-sweep-2-waiting-mean.png)
+
 ### Pin counters and pinned / unpinned hit tokens
 
 All 192 pinnable turns were pinned in every run. Where a cell shows one number, all three runs had that value.
