@@ -51,6 +51,9 @@ was copied both ways, and the total hit rate is above stock's. Also look for
 copied back from the CPU, which should be much cheaper, so adaptive would overvalue pins. Nothing in
 the code stops you from setting both. Use offload with stock or a fixed `kv_pin_ttl`.
 
+Update: fork branch `ttl-offload-aware` adds `--kv-pin-benefit`. With offloading on, its default
+(`auto`) prices blocks that have a CPU copy at the copy-back time instead. See `offload-aware-plan.md`.
+
 ## Merging into ttl-pin
 
 Tried against `ttl-pin` at `f66c60a`. `replay.py` and `run.py` merge on their own. Three files conflict,
