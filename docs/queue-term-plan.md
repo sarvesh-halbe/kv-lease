@@ -99,3 +99,30 @@ or faster, at A = 12, or if it pins fewer than 120 turns per run there.
 
 **Absolute times:** on measured configs the simulator ran 5–9% low, so I'm predicting the gaps, not
 the times.
+
+## No-offload grid
+
+Written 2026-12-22, before any run. The offload prediction above is unchanged; this grid is run
+first, and the offload grid is not run yet.
+
+A = 12 and A = 16, pause seeds 1–3, workload seed 1, exponential pauses, no offload: 24 measured runs,
+each paired with stock on the same pause seed. All three reorder configs use overnight-1's settings,
+`--kv-reorder --kv-reorder-max-wait 0.0`. Fork `~/vllm-kvlease` detached at `ttl-queue-term` for
+every fork config.
+
+| Config | Run config (`configs/runs/`) |
+|---|---|
+| Stock | `llama8b-awq-1024.json` |
+| Fixed T = 2 s + reorder | `llama8b-awq-1024-ttl2-reorder.json` |
+| Adaptive + reorder, queue term off | `llama8b-awq-1024-adaptive-qoff-reorder.json` |
+| Adaptive + reorder, queue term on, no cap | `llama8b-awq-1024-adaptive-q-reorder.json` |
+
+Order, as in overnight-1: stock and T = 2 s each get one server start and one A = 8 warm-up, then
+A 12/16 × P 1–3. Each adaptive run gets a fresh server and an A = 8 warm-up on pause seed 4.
+
+The term helps if it beats term off on mean job time in every pause seed at both A. Reported
+separately: whether it comes within 3% of fixed T = 2 s + reorder.
+
+Prediction: with the term on, adaptive pins more turns than the 73 of 192 at A = 12 and 30 of 192 at
+A = 16 seen in overnight-1. Its mean job time lands between term off and T = 2 s + reorder at both
+loads.
