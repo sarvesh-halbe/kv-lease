@@ -145,7 +145,12 @@ def summarize(path: str | Path) -> dict:
             **server["delta"], "prefix_cache_hit_rate": server["prefix_cache_hit_rate"],
             # Results from before CPU offloading have only GPU hits.
             "total_hit_rate": server.get("total_hit_rate", server["prefix_cache_hit_rate"]),
-            "during": server.get("during")},
+            "during": server.get("during"),
+            # Client-side routing: the totals above cover all servers, these are per server.
+            **({} if "servers" not in server else {"route": server["route"], "servers": [
+                {**{k: s[k] for k in ("url", "turns", "turn_share", "jobs_started", "turns_moved_in",
+                                      "prefix_cache_hit_rate", "total_hit_rate", "during")}, **s["delta"]}
+                for s in server["servers"]]})},
         "run": None if run is None else {
             "seed": run["seed"], **run["server"], "kv_blocks": run["kv_cache"]["kv_blocks"]},
     }

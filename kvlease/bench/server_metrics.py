@@ -36,6 +36,9 @@ Fields (summed over every label set, e.g. one per engine, unless noted):
   offload_*             counters, bytes and seconds of KV copied to the CPU (store)
                         and back (load). None unless --kv-offloading-size is on.
 
+With several servers (client-side routing), combine() adds their counters up
+the same way it is done for engines: sums, except the two max fields.
+
 The two gauges only mean something while the run is going, so sample()
 polls them about once a second and summarize_samples() keeps peak and mean.
 """
@@ -112,6 +115,18 @@ def parse_prometheus(text: str) -> dict[str, float]:
     return out
 
 
+def combine(servers: list[dict[str, float]]) -> dict[str, float]:
+    """One set of metrics for several servers: sums, except the _USE_MAX fields."""
+    out: dict[str, float] = {}
+    for m in servers:
+        for k, v in m.items():
+            if k not in out:
+                out[k] = v
+            else:
+                out[k] = max(out[k], v) if k in _USE_MAX else out[k] + v
+    return out
+
+
 async def scrape(session: aiohttp.ClientSession, url: str) -> dict[str, float] | None:
     """Return our metrics from {url}/metrics, or None if the server has none (e.g. the fake server)."""
     try:
@@ -163,17 +178,34 @@ def chosen_ttl_delta(before: dict[str, float], after: dict[str, float]) -> dict 
 async def sample(
     session: aiohttp.ClientSession, url: str, interval_s: float, stop: asyncio.Event, t0: float,
 ) -> list[dict]:
-    """Poll the gauges every interval_s until stop is set. Failed scrapes are skipped."""
-    samples: list[dict] = []
+    """Poll one server's gauges every interval_s until stop is set. Failed scrapes are skipped."""
+    return (await sample_servers(session, [url], interval_s, stop, t0))[0]
+
+
+async def sample_servers(
+    session: aiohttp.ClientSession, urls: list[str], interval_s: float, stop: asyncio.Event, t0: float,
+) -> list[list[dict]]:
+    """Poll all servers together, one list of samples per server. The lists line up:
+    if any scrape fails, that poll is skipped for every server."""
+    samples: list[list[dict]] = [[] for _ in urls]
     while not stop.is_set():
-        m = await scrape(session, url)
-        if m is not None:
-            samples.append({"t_s": round(time.monotonic() - t0, 3), **{k: m.get(k) for k in SAMPLED}})
+        got = await asyncio.gather(*(scrape(session, u) for u in urls))
+        if all(m is not None for m in got):
+            t = round(time.monotonic() - t0, 3)
+            for xs, m in zip(samples, got):
+                xs.append({"t_s": t, **{k: m.get(k) for k in SAMPLED}})
         try:
             await asyncio.wait_for(stop.wait(), timeout=interval_s)
         except asyncio.TimeoutError:
             pass
     return samples
+
+
+def combine_samples(per_server: list[list[dict]]) -> list[dict]:
+    """Merge lined-up samples: waiting requests add up, KV usage is the fullest server's."""
+    return [{"t_s": polls[0]["t_s"], **dict.fromkeys(SAMPLED),
+             **combine([{k: p[k] for k in SAMPLED if p.get(k) is not None} for p in polls])}
+            for polls in zip(*per_server)]
 
 
 def summarize_samples(samples: list[dict], interval_s: float) -> dict | None:

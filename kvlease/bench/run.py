@@ -26,12 +26,20 @@ Which workload runs:
   --workload F  replay a saved workload file (open or closed loop).
   neither       the run config's workload file.
 
+Several servers: --servers URL1,URL2 --route round-robin|sticky picks a server
+for each turn (routing.py). Every server must have been started from the same
+config by serve_pair.py, which only changes the port; each one is checked and
+reset. The run is recorded as <config name>-<route>, with each server's
+settings under "servers".
+
 Usage (repo root, venv active, server started with serve.py):
     python -m kvlease.bench.run configs/runs/smoke-0.5b.json --out results/smoke-vllm-4.jsonl
     python -m kvlease.bench.run configs/runs/llama8b-awq-1024.json --agents 8 \
         --out results/llama8b-agents-8.jsonl
     python -m kvlease.bench.run configs/runs/llama8b-awq-1024.json \
         --workload results/llama8b-agents-8.workload.json --out results/llama8b-agents-8-again.jsonl
+    python -m kvlease.bench.run configs/runs/llama3b-awq-1024-x2.json --agents 16 \
+        --servers http://localhost:8001,http://localhost:8002 --route sticky --out results/sticky-a16.jsonl
 """
 
 from __future__ import annotations
@@ -44,12 +52,14 @@ import sys
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import aiohttp
 
 from kvlease.bench.make_agents import PAUSE_DISTS, make_workload, sizes_from_trace
 from kvlease.bench.metrics import first_turn_hit_rate, summarize
 from kvlease.bench.replay import print_server_metrics, replay
+from kvlease.bench.routing import ROUTES, Router, parse_servers
 from kvlease.bench.serve import RESULTS, load_run_config, read_state, server_settings
 from kvlease.bench.workload import Workload, load_jobs, load_workload, save_workload
 
@@ -123,6 +133,17 @@ def check_server(cfg: dict) -> dict:
     return state
 
 
+def check_servers(cfg: dict, urls: list[str]) -> list[dict]:
+    """The state of each local server, after checking it matches the config on its own port."""
+    states = []
+    for u in urls:
+        parts = urlsplit(u)
+        if parts.hostname not in ("localhost", "127.0.0.1") or parts.port is None:
+            sys.exit(f"{u}: --servers needs http://localhost:PORT, so the server can be checked")
+        states.append(check_server({**cfg, "port": parts.port}))
+    return states
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("config")
@@ -139,13 +160,26 @@ def main() -> None:
     p.add_argument("--pause-dist", choices=PAUSE_DISTS, default="exp",
                    help="with --pause-seed: exp (default, one exponential) or mix "
                         "(70%% mean 0.3 s, 30%% mean 4.2 s)")
+    p.add_argument("--servers", help="URL1,URL2,...: several servers started from this config")
+    p.add_argument("--route", choices=ROUTES, help="with --servers: how to pick each turn's server")
     p.add_argument("--seed", type=int, help="filler-text seed; default: a fresh random seed")
     p.add_argument("--sample-interval", type=float, default=1.0)
     a = p.parse_args()
 
+    if a.route and not a.servers:
+        p.error("--route needs --servers")
     cfg = load_run_config(a.config)
-    state = check_server(cfg)
-    url = f"http://localhost:{cfg['port']}"
+    if a.servers:
+        urls = parse_servers(a.servers)
+        try:
+            Router(urls, a.route)
+        except ValueError as e:
+            p.error(str(e))
+        states = check_servers(cfg, urls)
+    else:
+        urls = [f"http://localhost:{cfg['port']}"]
+        states = [check_server(cfg)]
+    state = states[0]
     try:
         w, workload, generated = pick_workload(cfg, a.out, a.agents, a.workload,
                                                a.workload_seed, a.total_jobs, a.like, a.pause_seed,
@@ -164,12 +198,13 @@ def main() -> None:
         print(f"WARNING: seed {seed} was already used with {workload}; "
               f"prompts will repeat an earlier run", file=sys.stderr)
 
-    asyncio.run(reset_prefix_cache(url, cpu_too=bool(cfg.get("kv_offloading_size"))))
+    for url in urls:
+        asyncio.run(reset_prefix_cache(url, cpu_too=bool(cfg.get("kv_offloading_size"))))
     print(f"prefix cache reset; seed {seed}")
 
     started = datetime.now().isoformat(timespec="seconds")
-    recs, server = asyncio.run(replay(w.jobs, url, cfg["model"], a.out, seed=seed,
-                                      sample_interval_s=a.sample_interval, agents=w.agents))
+    recs, server = asyncio.run(replay(w.jobs, urls, cfg["model"], a.out, seed=seed,
+                                      sample_interval_s=a.sample_interval, agents=w.agents, route=a.route))
     first = first_turn_hit_rate([asdict(r) for r in recs])
     run = {
         "record": "run", "name": cfg["name"], "config": a.config, "workload": workload,
@@ -179,14 +214,19 @@ def main() -> None:
         "server": state["server"], "server_cmd": state["cmd"], "server_env": state["env"],
         "kv_cache": state["kv_cache"], "first_turn_prefix_hit_rate": first,
     }
+    if len(urls) > 1:
+        # The fields above describe the first server; the others differ only in port.
+        run.update(name=f"{cfg['name']}-{a.route}", route=a.route, servers=[
+            {"url": u, "server": s["server"], "server_cmd": s["cmd"], "kv_cache": s["kv_cache"]}
+            for u, s in zip(urls, states)])
     with open(a.out, "a") as f:
         f.write(json.dumps(run) + "\n")
 
     errors = sum(r.error is not None for r in recs)
-    kv = state["kv_cache"]
+    blocks = ", ".join(f"{s['kv_cache']['kv_blocks']} (vLLM reports {s['kv_cache']['num_gpu_blocks_reported']})"
+                       for s in states)
     print(f"wrote {len(recs)} turn records to {a.out} ({errors} errors); "
-          f"gpu_memory_utilization {cfg['gpu_memory_utilization']}, "
-          f"KV blocks {kv['kv_blocks']} (vLLM reports {kv['num_gpu_blocks_reported']})")
+          f"gpu_memory_utilization {cfg['gpu_memory_utilization']}, KV blocks {blocks}")
     print_server_metrics(server)
     s = summarize(a.out)
     ag, rq = s["in_flight_agents"], s["in_flight_requests"]

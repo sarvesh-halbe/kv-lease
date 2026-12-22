@@ -203,6 +203,7 @@ def launch(cfg: dict, timeout_s: float = 900) -> dict:
             tail = "".join(log_path.read_text(errors="replace").splitlines(True)[-20:])
             raise RuntimeError(f"vLLM exited with code {proc.returncode}; last log lines:\n{tail}")
         if time.monotonic() > deadline:
+            os.killpg(proc.pid, signal.SIGTERM)  # no state file yet, so --stop could not find it
             raise RuntimeError(f"vLLM not healthy after {timeout_s:.0f} s; see {log_path}")
         time.sleep(2)
 
