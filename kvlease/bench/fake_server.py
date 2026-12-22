@@ -33,7 +33,9 @@ def _count_tokens(messages: list[dict]) -> int:
     return sum(len(str(m.get("content", "")).split()) for m in messages)
 
 
-def make_app(prefill_ms_per_token: float, decode_ms_per_token: float, max_concurrent: int) -> web.Application:
+def make_app(prefill_ms_per_token: float, decode_ms_per_token: float, max_concurrent: int,
+             seen: list[dict] | None = None) -> web.Application:
+    """seen, if given, collects every chat request body (for tests)."""
     slots = asyncio.Semaphore(max_concurrent)
     stats = {"requests": 0, "max_waiting": 0, "waiting": 0}
 
@@ -42,6 +44,8 @@ def make_app(prefill_ms_per_token: float, decode_ms_per_token: float, max_concur
 
     async def chat(req: web.Request) -> web.StreamResponse:
         body = await req.json()
+        if seen is not None:
+            seen.append(body)
         prompt_tokens = _count_tokens(body.get("messages", []))
         out_tokens = int(body.get("max_tokens") or 16)
         stats["requests"] += 1

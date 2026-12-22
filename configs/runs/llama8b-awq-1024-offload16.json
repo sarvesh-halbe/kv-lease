@@ -1,0 +1,10 @@
+{
+  "name": "llama8b-awq-1024-offload16",
+  "model": "hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4",
+  "port": 8000,
+  "gpu_memory_utilization": 0.85,
+  "num_gpu_blocks": 1024,
+  "max_model_len": 8192,
+  "workload": "configs/smoke.json",
+  "kv_offloading_size": 16
+}

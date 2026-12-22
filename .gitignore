@@ -2,3 +2,6 @@
 __pycache__/
 *.egg-info/
 results/*.jsonl
+results/*.json
+results/server-*
+results/*.workload.json

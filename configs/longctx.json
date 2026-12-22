@@ -1,0 +1,154 @@
+[
+ {
+  "job_id": "range-0",
+  "arrival_s": 0.0,
+  "turns": [
+   {
+    "new_input_tokens": 1041,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 300,
+    "output_tokens": 41,
+    "tool_seconds": 0.0
+   }
+  ]
+ },
+ {
+  "job_id": "range-1",
+  "arrival_s": 0.0,
+  "turns": [
+   {
+    "new_input_tokens": 1723,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 1.467
+   },
+   {
+    "new_input_tokens": 600,
+    "output_tokens": 119,
+    "tool_seconds": 0.0
+   }
+  ]
+ }
+]

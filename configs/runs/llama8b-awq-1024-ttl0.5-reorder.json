@@ -1,0 +1,13 @@
+{
+  "name": "llama8b-awq-1024-ttl0.5-reorder",
+  "model": "hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4",
+  "port": 8000,
+  "gpu_memory_utilization": 0.85,
+  "num_gpu_blocks": 1024,
+  "max_model_len": 8192,
+  "workload": "configs/smoke.json",
+  "venv": "~/kvlease-ttl-env",
+  "kv_pin_ttl": 0.5,
+  "kv_reorder": true,
+  "kv_reorder_max_wait": 0.0
+}

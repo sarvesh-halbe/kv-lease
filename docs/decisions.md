@@ -1,0 +1,57 @@
+# Design decisions
+
+One line per decision, with the reason. Newest at the bottom.
+
+- Replay each agent job as its own asyncio task: many agents must be in flight at once, as on a shared deployment.
+- No client-side connection cap: queueing must happen in the server, where we measure it, not in the client.
+- Append the model's actual answer to the conversation: the next prompt then starts with exactly the tokens the server may still have cached.
+- Start each job's filler text with a unique job and turn tag: jobs never share a prefix by accident and inflate hit rates.
+- Force exact output lengths with `ignore_eos` and `min_tokens`, at temperature 0: output length follows the trace, not the model's choice to stop.
+- Send the job id as `user` and `X-Session-Id`: a session-aware router can later group an agent's turns.
+- Job completion time, including tool time, is the main metric: that is what an agent's user waits for.
+- Also report serving time (job time minus tool time) and TTFT including queueing: they isolate what the server is responsible for.
+- Nearest-rank percentiles: simple and well defined for the small samples of smoke runs.
+- A fake OpenAI-compatible server as a test double: the replayer's timing and concurrency can be tested without a GPU.
+- Pin nvcc to CUDA 13.0 in `constraints.txt` and set `CUDA_HOME` in the venv: FlashInfer's JIT fails when nvcc is newer than torch's CUDA runtime.
+- Smoke-test on Qwen2.5-0.5B-Instruct: it loads fast and leaves GPU memory free while the harness is being built.
+- Per-run prefix hit rate from `/metrics` counter differences, not the logged rate: the logged rate covers recent requests across runs.
+- Prefix-cache hits are counted in tokens: that is how vLLM's counters count them, and it weights long prompts properly.
+- Sample the waiting-request and KV-usage gauges about once a second: a gauge read only before and after misses what happened during the run.
+- Keep the raw gauge samples in the results file: they are small and allow plotting over time later.
+- Combine KV usage across engines with max, other metrics with sum: summing fractions is meaningless.
+- One JSONL results file per run, with extra lines tagged by a `record` key: turn records, server metrics and run settings stay together, and old readers can skip the extras.
+- Server settings live in run configs separate from workload traces: the same trace can be replayed against different servers.
+- Launch vLLM from the run config with our own script and record a state file: a run can check that the server matches its config.
+- Start vLLM in dev mode: `POST /reset_prefix_cache` only exists there.
+- Reset the prefix cache before every run, retrying while blocks are held: hits must come only from the run's own traffic.
+- Use a fresh random seed per run and warn on reuse: identical prompts would hit cache entries left by earlier runs.
+- Warn if more than 5% of first-turn prompt tokens hit the cache: first turns are new, so a higher rate means the cache was not clean.
+- Get per-request cached tokens with `--enable-prompt-tokens-details`: the first-turn check needs hits per request, not per server.
+- Record the KV block count from the startup log (tokens divided by block size), cross-checked against vLLM's reported count: cache capacity varies between launches even at the same memory setting.
+- Run the 8B model as a 4-bit AWQ checkpoint: fp16 weights alone (about 16 GB) do not fit on the 12 GB card.
+- Cap `max_model_len` at 8192 for the 8B run: the full 131k context needs more KV cache than the card has, and the smoke trace's longest conversation is under 4k tokens.
+- Pin the 8B KV cache to 1,024 blocks (16,384 tokens) with `num_gpu_blocks`: about 6 sessions of about 2.6k tokens each need about 975 blocks, so 1,024 holds them with little room to spare, under the 1,428 that fit at 0.85; a fixed count also keeps runs comparable, since the unpinned count changes with free memory at startup.
+- Closed-loop arrivals for concurrency sweeps, with each agent starting its next job the moment the last finishes: the number of agents in flight is then set by N, not by an arrival rate and job lengths.
+- Closed-loop agents pull from one shared queue of jobs, in a fixed order: a fast agent is never left idle while a slow one still has assigned work, so N agents stay in flight until the queue runs dry.
+- Every N-agent workload holds the same 48 jobs from one workload seed, in the same queue order: each N does the same total work, and only the concurrency changes.
+- N-agent job sizes copy the smoke trace's ranges and record them in each file: runs stay comparable with the smoke baseline, and any file can be remade exactly.
+- All closed-loop agents start at t=0: simple and reproducible; varied job lengths spread the agents out after the first job.
+- `run.py --agents N` generates the workload at run time and saves it next to the results: no workload files to keep in sync by hand, and every run still leaves an exact, replayable copy of what it ran.
+- Separate workload seed (job shapes, default 1) from filler seed (prompt text, fresh per run): the same jobs run at every N, while no run reuses another's prompts.
+- Expect about 5.8 agents to fit at peak in the 1,024-block cache: the N-agent jobs (workload seed 1) peak at 2,825 tokens on average, about 177 blocks each, slightly above the smoke trace's 2.6k because they average 5.0 turns against its 4.7; so N = 4 should fit, and 8, 12 and 16 should force eviction.
+- With `--kv-pin-ttl`, a new request that does not fit waits while pins hold memory, and pins are released for it only when nothing is running: if pins gave way to every admission they would act almost like stock LRU eviction, while the idle case would otherwise stall until pins expire.
+- `--pause-seed` redraws only the tool pauses, from its own random stream, and is off by default: with pauses fixed by the workload seed the closed loop ran almost the same way under every filler seed, and leaving the default alone keeps every earlier run reproducible.
+- `--kv-reorder` orders the waiting queue with requests whose job holds a pin first, then by the arrival of each job's first request: this is the published job-aware order we compare against, and it lets a pinned job's next turn use its held blocks before they are released while older jobs finish ahead of newer ones.
+- `--kv-reorder-max-wait` (a waiting request older than this goes ahead of pinned ones) exists but defaults to 0, off, so the reorder matches the published order exactly; since that order can in principle let pinned jobs starve another job, every run records the longest queue wait and the aged count.
+- The fork reports the longest queue wait as a gauge that resets with the prefix cache: a Prometheus counter cannot hold a maximum, and run.py resets the cache before every run, so the value read after a run covers exactly that run, including requests still waiting.
+- `--kv-pin-policy adaptive` picks each pin's T when the turn finishes, as the T from 0 to `--kv-pin-ttl-max` with the highest `c·L·F(T) − W·min(M, D)/B·H(T)`: recompute avoided (prefill cost per token `c`, cached tokens `L`, chance `F` that the agent is back within T) minus queueing caused (`W` requests waiting for memory, pin size `M`, blocks the queue is short `D`, cache size `B`, expected idle hold time `H`), both in seconds of delay; `c` and `F` are measured on the running server, never fitted to our sweeps.
+- A pin is charged only for memory the queue is short of, `min(M, D)`: with plain `M`, history length cancels out of benefit and cost and long and short histories always get the same T; it still cancels when the queue is short of more than the pin holds.
+- Expect adaptive T to be mostly 0 or near the max on our workloads: our tool pauses are exponential, which is memoryless, so an agent that has been away 2 s is no more likely to return in the next moment than one that just left, and a pin worth holding at all stays worth holding; in-between T needs pauses with another shape, such as real tool traces, so on these workloads adaptive tests when to pin more than how long.
+- Every measured adaptive run starts from the same learned state: restart the server, do one warm-up run on pause seed 4, then one measured run, and repeat for the next; the server keeps learning across prefix cache resets, so back-to-back runs would each start knowing more than the last and results would depend on run order. Pause seeds 1 to 3 are for evaluation only and never for warm-up.
+- `--pause-dist mix` draws 70% of tool pauses from an exponential with mean 0.3 s and 30% from one with mean 4.2 s, keeping the 1.47 s overall mean: a single exponential is memoryless, so adaptive T can only choose to pin or not, while a mix of short and long tool calls makes a pause that has already lasted a while likely to be a long one, which gives adaptive T a reason to pick something in between; the default stays the single exponential so earlier runs stay comparable.
+- Drop remaining pin TTL as a routing signal: in a CPU simulation of 2, 4 and 8 instances it never cut job completion time by the 2% we set as the bar, with or without offload (`router-sim.md`), so the fork endpoint for it is not worth building.
+- Route in the client (`--servers`, `--route`) instead of running a router process: with only round-robin and sticky to compare, the client already knows each turn's job, and there is no extra hop to measure.
+- Sticky counts a server's active jobs, tool pauses included, not its running requests: a paused agent comes back to the same server, so it is still load there.
+- Total hit rate over several servers is summed hits over summed queries, not the mean of their rates: servers can get very different token counts.
+- With CPU offloading, `--kv-pin-benefit auto` (fork branch `ttl-offload-aware`) prices a pin's gain as the copy back from the CPU for blocks that have a CPU copy, and as recompute for the rest: on the 8B a copy back is about 17× cheaper than recompute, so pricing every lost block as recompute made adaptive overvalue pins. The copy speed is measured live, like the prefill cost, from the workers' own copy timings; until one copy has been timed the gain stays recompute.
+- A block counts as offloaded once its CPU store has started, not only once it has finished: the store finishes long before the job's next turn could arrive, and the check reads the CPU cache without changing its eviction order.
