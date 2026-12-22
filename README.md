@@ -4,12 +4,13 @@ I studied when an LLM server should hold a paused agent's KV cache, and for how 
 GPU with a modified vLLM 0.31.0. The tables, limits and setup for every experiment are in
 [docs/results.md](docs/results.md).
 
-## Holding a paused agent's cache helps without CPU offload, and mostly costs time with it
+## Holding a paused agent's cache helps, until you add CPU offload
 
 With 12 agents on an 8B model, pinning each agent's cache for 2 s and putting its next request first
 in the queue cut job time by 26.7% against stock vLLM. Stock vLLM's CPU offload with 20 GiB cut job
 time by 46.0% on its own, and fixed pins on top of offload made jobs slower unless the CPU cache was
-only 2 GiB. Reloading a history from CPU memory was 27 times faster than recomputing it, so a GPU pin
+only 2 GiB. Reloading a history from CPU memory was 8 to 27 times faster than recomputing it, depending on
+history length, so a GPU pin
 saves little once a CPU copy exists.
 
 ![Throughput vs concurrent agents for stock vLLM, fixed T = 2 s pins with reorder, and stock vLLM with 20 GiB CPU offload](docs/plots/agents.png)
@@ -42,7 +43,8 @@ flowchart LR
 
 As I added agents to a 16,384-token cache, the hit rate fell from 50.2% at 8 agents to 8.1% at 12,
 and throughput fell from 0.422 jobs/s at 6 agents to 0.339 at 12
-([m3-sweep-1](docs/runs/m3-sweep-1.md)).
+([m3-sweep-1](docs/runs/m3-sweep-1.md)). The 0.332 in the plot above comes from a separate sweep
+with different pauses ([overnight-1](docs/runs/overnight-1.md)).
 
 ## The question: when is it worth holding an agent's cache, and for how long?
 
@@ -80,14 +82,12 @@ router.
 
 ## Results
 
-### Pins need the queue reorder to pay off
+### Pins and the queue reorder work better together
 
 At 12 agents, pins alone cut job time by 5.8%, reorder alone by 1.9%, and both together by 14.1%
-([ablation-1](docs/runs/ablation-1.md)). A fixed T of 2 s with reorder cut it by 26.7% at 12 agents.
-At 12 and 16 agents the adaptive policy pinned too few turns and cut it by only 9.3% and 6.7%
-([overnight-1](docs/runs/overnight-1.md)). Without reorder, T = 2 had cut throughput by 31.3% at 12
-agents, so the two sweeps disagree on the best T
-([results, section 8](docs/results.md#8-number-check-and-disagreements)).
+([ablation-1](docs/runs/ablation-1.md)). The adaptive policy pinned too few turns at high load and
+did worse than a fixed T of 2 s ([overnight-1](docs/runs/overnight-1.md)), and two sweeps disagree
+on the best fixed T ([results, section 8](docs/results.md#8-number-check-and-disagreements)).
 
 ![Throughput of stock, pin only, reorder only and pin + reorder at A = 8 and A = 12](docs/plots/ablation.png)
 
@@ -95,15 +95,19 @@ agents, so the two sweeps disagree on the best T
 and 0.382 vs 0.334 at 12 (T = 0.5 s). Reorder alone does nothing at 8 agents. 8B model, no offload,
 pause seeds 1–3 ([ablation-1](docs/runs/ablation-1.md)).*
 
+The reorder has a cost. At 12 agents with no max wait, pin + reorder (T = 0.5 s) raised the longest
+time to first token by 14.3 s over stock ([ablation-1](docs/runs/ablation-1.md)), and adaptive +
+reorder raised it by 15.0 s. With a 5 s max wait, adaptive + reorder raised it by only 1.6 s
+([overnight-1](docs/runs/overnight-1.md)).
+
 ### With CPU offload, pins helped only when the CPU cache was too small
 
-With 20 GiB of offload, fixed pins made jobs 16.9% slower at 12 agents
-([offload-aware-1](docs/runs/offload-aware-1.md)) and 31.8–45.7% slower at 16 and 24
-([offload-highload](docs/runs/offload-highload.md)). They beat offload alone only with a 2 GiB CPU
-cache, by 12.3% ([offload-pressure](docs/runs/offload-pressure.md)). With conversations three times longer, no pin config beat offload alone on any seed
-([offload-longctx](docs/runs/offload-longctx.md)). The offload-aware adaptive came within 2.2% of
-offload alone at 20 GiB and was 5.2% faster at 2 GiB, but two of my five predictions for it failed
-([offload-aware-1](docs/runs/offload-aware-1.md)).
+At 12 agents, fixed pins with reorder and offload cut job time by 12.3% against offload alone with a
+2 GiB CPU cache, and made it 10.6–17.2% longer from 4 GiB up
+([offload-pressure](docs/runs/offload-pressure.md)). Pins also lost to offload alone at higher load
+([offload-highload](docs/runs/offload-highload.md)) and with longer conversations
+([offload-longctx](docs/runs/offload-longctx.md)). The offload-aware adaptive did not clearly beat
+offload alone either ([offload-aware-1](docs/runs/offload-aware-1.md)).
 
 ![Throughput vs CPU offload size at A = 12 for stock, stock + offload, pin + reorder + offload, and adaptive + reorder + offload](docs/plots/offload.png)
 
