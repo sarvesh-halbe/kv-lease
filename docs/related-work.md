@@ -25,7 +25,7 @@ engine enforces.** That is one narrow signal, and we have not yet shown that it 
 | [Prefix-Route](https://github.com/varunvarmaakhil-lgtm/Prefix-Route) (PCDS 2026) | Studies when eviction-aware routing pays off for agents | Estimated TTFT: queued prefill plus this request's uncached tokens, with a copy of each replica's LRU to guess evictions | **Very close** to our score. It guesses eviction from capacity; no pins or TTL. Multi-replica results are simulated |
 | [Tandem](https://arxiv.org/abs/2612.14344) (Dec 2026) | Router and instance schedulers share one ordering rule; shared CPU KV pool | Uncached work that will run ahead of the request on each instance | **Close.** Notes that a request can lose its cache while it queues. Uses program state, not return times or TTL |
 | [SMetric](https://arxiv.org/abs/2607.08565) (2026) | Balances sessions, not requests | Stay on the instance with the highest local hit if it can meet the TTFT target, else least loaded; global CPU tier | **Close.** Cache against queueing, with tiers. No TTL |
-| [Continuum](https://arxiv.org/abs/2511.02230) (2025, v7 Sep 2026) | Pins KV with a TTL inside one engine; our pin design follows it | Its distributed test uses "a simple session-aware routing", with no further detail | **Parent work.** TTL is not described as a routing input |
+| [PAPER CREDIT] | Pins KV with a TTL inside one engine; our pin design follows it | Its distributed test uses "a simple session-aware routing", with no further detail | **Parent work.** TTL is not described as a routing input |
 
 ## Production routers
 
@@ -64,7 +64,7 @@ engine enforces.** That is one narrow signal, and we have not yet shown that it 
 - routing by cache overlap against load, or by estimated TTFT (Preble, Mooncake, Dynamo, SMetric)
 - giving GPU and CPU copies different credit (Dynamo, llm-d, Ray)
 - session-aware or agent-aware routing (SAGA, SMetric, Tandem, TAO)
-- KV pins with a TTL (Continuum), or TTL and session routing in one system (SAGA)
+- KV pins with a TTL ([PAPER CREDIT]), or TTL and session routing in one system (SAGA)
 - discounting cached state by age when placing sessions (TAO)
 - expecting cached blocks to be evicted when routing (Prefix-Route)
 - expiring the router's own cache records on a TTL (MemServe, and Dynamo's
@@ -103,4 +103,4 @@ router expires its records on one.
 
 - Closed-source routers, and code that differs from its docs, are not covered.
 - SAGA, TAO, SMetric, Evolving Infra and Tandem were read as papers only; their code may use more signals.
-- Continuum's router code was not found, so "session-sticky" is our reading of one sentence.
+- The [PAPER CREDIT] router code was not found, so "session-sticky" is our reading of one sentence.
