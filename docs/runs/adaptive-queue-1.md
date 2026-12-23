@@ -18,7 +18,7 @@ run yet). Numbers only. Earlier runs: `overnight-1.md`.
 | KV cache | B = 1,024 blocks of 16 tokens (16,384 tokens) at all 14 server starts |
 | Workload | closed loop, `--agents A --workload-seed 1 --pause-seed P`: 48 jobs, 240 turns, 192 pinnable turns, exponential pauses with mean 1.47 s; fresh filler seed per run |
 | kv-lease | branch `adaptive-queue` at `45135ea`, lab checkout `~/kv-lease-aq` |
-| Script | `results/sweep-queue-term.sh` in `~/kv-lease-aq` on the lab, log `results/sweep-queue-term.out` |
+| Script | [`results/sweep-queue-term.sh`](../../results/sweep-queue-term.sh), log `results/sweep-queue-term.out` (lab only) |
 
 | Config | Run config (`configs/runs/`) | Server flags beyond the command |
 |---|---|---|
@@ -186,7 +186,10 @@ at A = 16 (32 and 30 pins).
 
 ## Files
 
-On the lab in `~/kv-lease-aq/results/`: measured runs `aq-{stock,t2,qoff,qon}-a{12,16}-p{1,2,3}.jsonl`;
-warm-ups `aq-{stock,t2}-fixed-warmup.jsonl` and `aq-{qoff,qon}-a{A}-p{P}-warmup.jsonl`; server logs
-listed in `aq-server-logs.txt`; fork checkouts before the switch in `fork-orig-branch.txt` and
-`fork-test-orig-branch.txt`.
+The raw files are not in Git. On the lab they are in `~/kv-lease-project/worktrees/kv-lease-aq/results/`
+(moved there from `~/kv-lease-aq/results/` on 2026-12-22), and a checksummed copy is kept off the lab.
+Measured runs `aq-{stock,t2,qoff,qon}-a{12,16}-p{1,2,3}.jsonl`; warm-ups `aq-{stock,t2}-fixed-warmup.jsonl`
+and `aq-{qoff,qon}-a{A}-p{P}-warmup.jsonl`; server logs listed in `aq-server-logs.txt`; fork checkouts
+before the switch in `fork-orig-branch.txt` and `fork-test-orig-branch.txt`. The sweep script is in
+this repo at `results/sweep-queue-term.sh`. The figure in `docs/results.md` (`docs/plots/queue.png`) is
+made from the measured runs by `python -m kvlease.bench.plot_results`.
