@@ -1,4 +1,4 @@
-"""The four figures of docs/results.md, made from the raw results files.
+"""The five figures of docs/results.md, made from the raw results files.
 
     agents.png     throughput vs concurrent agents: stock, fixed T = 2 + reorder,
                    stock + CPU offload (overnight-1, offload-highload)
@@ -8,14 +8,16 @@
                    overnight-1, offload-aware-1)
     reload.png     TTFT for a GPU hit, a CPU reload and a cold prefill vs history
                    length (reload-bench)
+    queue.png      job time of stock, fixed T = 2 + reorder and adaptive + reorder
+                   with the queueing term off and on, at A = 12 and 16 (adaptive-queue-1)
 
 Every point is the mean over pause seeds 1-3 (5 repeats for reload.png, median)
 with a min-max bar. Figures have a white background so they read the same in
 GitHub's light and dark themes.
 
 Usage (repo root; needs the plots extra). DIR must hold the run files under
-their lab names: ov-*, oh-*, op-*, abl-* and reload-bench.jsonl from
-~/kv-lease/results, oa-* from the offload-aware checkout's results:
+their lab names: ov-*, oh-*, op-*, abl-* and reload-bench.jsonl from the main
+checkout's results, oa-* and aq-* from the offload-aware and queue term worktrees':
     python -m kvlease.bench.plot_results --results DIR --out docs/plots
 """
 
@@ -39,6 +41,11 @@ def stats(xs: list[float]) -> tuple[float, float, float]:
 def throughput(results: Path, pattern: str) -> tuple[float, float, float]:
     """Mean, min and max throughput over pause seeds 1-3; pattern has a {P}."""
     return stats([summarize(results / pattern.format(P=p))["throughput_jobs_per_s"] for p in SEEDS])
+
+
+def job_time(results: Path, pattern: str) -> tuple[float, float, float]:
+    """Mean, min and max over pause seeds 1-3 of each run's mean job time; pattern has a {P}."""
+    return stats([summarize(results / pattern.format(P=p))["jct_s"]["mean"] for p in SEEDS])
 
 
 # (label, [(x, file pattern)]) per line. Patterns are relative to --results.
@@ -67,6 +74,10 @@ OFFLOAD_LINES = [
 ]
 # Measured at 2 and 20 GiB only, so its two points are not joined.
 UNJOINED = {"Adaptive + reorder + offload (auto)"}
+QUEUE_AGENTS = (12, 16)
+QUEUE_BARS = [("Stock", "aq-stock-a{A}-p{{P}}.jsonl"), ("Pin T = 2 s + reorder", "aq-t2-a{A}-p{{P}}.jsonl"),
+              ("Adaptive + reorder, term off", "aq-qoff-a{A}-p{{P}}.jsonl"),
+              ("Adaptive + reorder, term on", "aq-qon-a{A}-p{{P}}.jsonl")]
 RELOAD_CASES = [("Cold prefill (recompute)", "cold"), ("CPU reload", "cpu_reload"), ("GPU hit", "gpu_hit")]
 
 
@@ -203,6 +214,26 @@ def plot_reload(plt, results: Path, path: Path) -> None:
     _save(fig, path)
 
 
+def plot_queue(plt, results: Path, path: Path) -> None:
+    fig, ax = _figure(plt, "Job time with the queueing term off and on (lower is better)",
+                      "Llama 3.1 8B AWQ, 1,024 KV blocks, no offload, exponential pauses; "
+                      "mean of pause seeds 1–3, bars show min–max")
+    width = 0.19
+    for j, (name, pat) in enumerate(QUEUE_BARS):
+        for g, a in enumerate(QUEUE_AGENTS):
+            m, lo, hi = job_time(results, pat.format(A=a))
+            x = g + (j - 1.5) * (width + 0.02)
+            ax.bar(x, m, width, color=SERIES[j], label=name if g == 0 else None, zorder=2)
+            ax.vlines(x, lo, hi, color=TEXT, linewidth=1.0, zorder=3)
+            ax.text(x, hi + 0.6, f"{m:.1f}", ha="center", va="bottom", color=TEXT, fontsize=8)
+    ax.set_xticks(range(len(QUEUE_AGENTS)))
+    ax.set_xticklabels([f"A = {a}" for a in QUEUE_AGENTS])
+    ax.set_ylim(0, 60)
+    ax.legend(loc="upper left", ncol=2, frameon=False, fontsize=9, labelcolor=TEXT, handlelength=1.2)
+    _style(ax, "", "Mean job time (s)")
+    _save(fig, path)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--results", required=True, help="directory with the raw run files")
@@ -217,7 +248,7 @@ def main() -> None:
     results, out = Path(args.results), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for name, fn in (("agents", plot_agents), ("ablation", plot_ablation), ("offload", plot_offload),
-                     ("reload", plot_reload)):
+                     ("reload", plot_reload), ("queue", plot_queue)):
         fn(plt, results, out / f"{name}.png")
         plt.close("all")
         print(f"wrote {out / name}.png")
