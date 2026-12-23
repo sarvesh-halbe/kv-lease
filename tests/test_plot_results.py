@@ -8,6 +8,7 @@ def test_stats():
 def test_every_pattern_has_a_pause_seed():
     pats = [f for _, pts in pr.AGENT_LINES + pr.OFFLOAD_LINES for _, f in pts] + [pr.OFFLOAD_STOCK]
     pats += [p.format(A=a, T=t) for _, p in pr.ABLATION_BARS for _, a, t in pr.ABLATION_GROUPS]
+    pats += [p.format(A=a) for _, p in pr.QUEUE_BARS for a in pr.QUEUE_AGENTS]
     assert all("{P}" in p for p in pats)
 
 

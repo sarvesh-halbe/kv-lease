@@ -94,5 +94,10 @@ def test_fork_config_uses_its_venv_and_pin_flags(tmp_path):
     rb = build_command({**cfg, "kv_pin_benefit": "reload"})
     assert rb[rb.index("--kv-pin-benefit") + 1] == "reload"
     assert server_settings({**cfg, "kv_pin_benefit": "auto"})["kv_pin_benefit"] == "auto"
+    assert "--kv-pin-queue-term" not in ad and "--kv-pin-queue-cap" not in ad
+    assert "--kv-pin-queue-term" not in build_command({**cfg, "kv_pin_queue_term": False})
+    q = build_command({**cfg, "kv_pin_queue_term": True, "kv_pin_queue_cap": 0.5})
+    assert "--kv-pin-queue-term" in q and q[q.index("--kv-pin-queue-cap") + 1] == "0.5"
+    assert server_settings({**cfg, "kv_pin_queue_term": True})["kv_pin_queue_term"] is True
     # T=0 is still passed explicitly, so the fork runs with pinning off.
     assert build_command({**cfg, "kv_pin_ttl": 0})[-2:] == ["--kv-pin-ttl", "0"]
