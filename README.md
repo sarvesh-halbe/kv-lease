@@ -56,7 +56,7 @@ A held cache saves the next turn a recompute, but the memory sits idle while oth
 flowchart LR
   gen["Traffic generator<br/>(ours)"] --> router["Router in the client<br/>(ours)"] --> sched
   subgraph vllm["vLLM 0.31.0 server"]
-    sched["Scheduler<br/>CHANGED: TTL pins, reorder with max wait,<br/>adaptive TTL, offload-aware benefit"]
+    sched["Scheduler<br/>CHANGED: TTL pins, reorder with max wait,<br/>adaptive TTL, queueing term,<br/>offload-aware benefit"]
     gpu["GPU KV cache<br/>(stock)"]
     cpu["CPU KV cache<br/>(stock, plus a read-only lookup)"]
   end
@@ -75,8 +75,9 @@ When a turn finishes, the scheduler pins the job's KV blocks for T seconds. The 
 out, when the job's next turn finishes, or under memory pressure. The pin design follows
 [PAPER CREDIT]. A queue reorder schedules requests from pinned jobs first, with a max wait so others
 don't starve. An adaptive policy picks T between 0 and 4 s per turn by weighing the recompute it saves
-against the cost of holding memory. Its offload-aware version prices a lost block as a CPU reload
-when a CPU copy exists. The traffic generator runs a fixed number of closed-loop agents over 48
+against the cost of holding memory. A queueing term adds to that saving the recent queue wait of
+returning turns that had no pin. The offload-aware version prices a lost block as a CPU reload when
+a CPU copy exists. The traffic generator runs a fixed number of closed-loop agents over 48
 multi-turn jobs against a real server. For several servers, I wrote a routing simulator and a client
 router.
 
@@ -85,9 +86,8 @@ router.
 ### Pins and the queue reorder work better together
 
 At 12 agents, pins alone cut job time by 5.8%, reorder alone by 1.9%, and both together by 14.1%
-([ablation-1](docs/runs/ablation-1.md)). The adaptive policy pinned too few turns at high load and
-did worse than a fixed T of 2 s ([overnight-1](docs/runs/overnight-1.md)), and two sweeps disagree
-on the best fixed T ([results, section 8](docs/results.md#8-number-check-and-disagreements)).
+([ablation-1](docs/runs/ablation-1.md)). Two sweeps disagree on the best fixed T
+([results, section 8](docs/results.md#8-number-check-and-disagreements)).
 
 ![Throughput of stock, pin only, reorder only and pin + reorder at A = 8 and A = 12](docs/plots/ablation.png)
 
@@ -99,6 +99,25 @@ The reorder has a cost. At 12 agents with no max wait, pin + reorder (T = 0.5 s)
 time to first token by 14.3 s over stock ([ablation-1](docs/runs/ablation-1.md)), and adaptive +
 reorder raised it by 15.0 s. With a 5 s max wait, adaptive + reorder raised it by only 1.6 s
 ([overnight-1](docs/runs/overnight-1.md)).
+
+### Counting queue wait made the adaptive policy pin enough
+
+Without the queueing term, the adaptive policy pinned only 73 and 30 of 192 turns at 12 and 16
+agents ([overnight-1](docs/runs/overnight-1.md)). With the term on, adaptive + reorder pinned 189
+and 127, and cut job time against stock by 29.7% and 20.9%, against 12.3% and 7.3% with the term off
+([adaptive-queue-1](docs/runs/adaptive-queue-1.md)). It beat the term off in every seed at both
+loads.
+
+![Mean job time of stock, fixed T = 2 s + reorder, and adaptive + reorder with the queueing term off and on, at A = 12 and A = 16](docs/plots/queue.png)
+
+*At 12 agents the term on averages 23.7 s per job, against 24.7 s for fixed T = 2 s + reorder and
+33.8 s for stock. At 16 agents it averages 35.1 s, against 32.0 s and 44.4 s. 8B model, no offload,
+pause seeds 1–3 ([adaptive-queue-1](docs/runs/adaptive-queue-1.md)).*
+
+My prediction missed at 12 agents: I expected the term to land between term off and fixed T = 2 s,
+and it beat both. At 16 agents it was 9.8% slower than T = 2 s. With no max wait, the longest time
+to first token rose by 12.3 s at 12 agents and 20.6 s at 16 over stock, and the longest queue wait
+reached 16.5 s and 27.3 s. I have not tested the term with CPU offload.
 
 ### With CPU offload, pins helped only when the CPU cache was too small
 

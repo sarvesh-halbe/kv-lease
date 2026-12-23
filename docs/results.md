@@ -9,7 +9,7 @@ the job's last turn. Paired differences compare two configs on the same pause se
 1. [Baseline load sweep](#1-baseline-load-sweep)
 2. [Fixed TTL sweep](#2-fixed-ttl-sweep)
 3. [Pin vs reorder ablation](#3-pin-vs-reorder-ablation)
-4. [Adaptive TTL](#4-adaptive-ttl)
+4. [Adaptive TTL](#4-adaptive-ttl): [queueing term](#4a-queueing-term)
 5. [CPU offload](#5-cpu-offload): [20 GiB](#5a-large-cpu-cache-20-gib), [small caches](#5b-small-cpu-caches-216-gib),
    [high load](#5c-high-load), [long conversations](#5d-long-conversations),
    [offload-aware adaptive](#5e-offload-aware-adaptive)
@@ -129,7 +129,7 @@ Job time vs stock:
 
 **Finding.** Adaptive + reorder matched or beat the fixed configs at A = 6 and 8, but at A = 12 and 16
 it pinned only 73 and 30 of 192 turns and cut job time by 9.3% and 6.7%, against 26.7% and 28.4% for
-fixed T = 2 + reorder.
+fixed T = 2 + reorder. With the queueing term of section 4a it pinned 189 and 127 of 192.
 
 **Limits.** With exponential pauses the chosen T was almost always 0 or 4 s. With a mix of short
 and long pauses (70% mean 0.3 s, 30% mean 4.2 s), adaptive + reorder chose a mean T of 0.86–1.50 s
@@ -137,6 +137,41 @@ at A = 12 and was within one point of the best fixed T (−28.5% vs −27.6% job
 changed adaptive + reorder at A = 12 from −9.3% to −10.0%.
 
 Run doc: [`runs/overnight-1.md`](runs/overnight-1.md).
+
+### 4a. Queueing term
+
+**Question.** If adaptive also counts the queue wait that a lost cache adds, does it pin enough at
+high load?
+
+**Setup.** Fork branch `ttl-queue-term` at `446e245`, `--kv-pin-queue-term` with no cap on Q: the
+gain of a pin becomes c·L + η·Q, where Q is the recent mean queue wait of returning turns whose job
+held no pin and η is learned from finished jobs (`decisions.md`). Adaptive + reorder with the term
+off and on, against stock and fixed T = 2 + reorder, all reorder configs with max-wait 0 as in
+overnight-1. No offload, A = 12 and 16, exponential pauses, pause seeds 1–3, paired with stock; each
+adaptive run starts from a fresh server and a warm-up on pause seed 4. The prediction was written
+before the runs.
+
+![Mean job time of stock, fixed T = 2 s + reorder, and adaptive + reorder with the queueing term off and on, at A = 12 and A = 16](plots/queue.png)
+
+| Config | Job time vs stock, A = 12 | A = 16 | Pins created of 192, A = 12 | A = 16 | Longest TTFT vs stock, A = 12 | A = 16 | Longest queue wait (s), A = 12 | A = 16 |
+|---|---|---|---|---|---|---|---|---|
+| Stock (job time, longest TTFT) | 33.76 s | 44.40 s | – | – | 4.99 s | 7.71 s | – | – |
+| Fixed T = 2 + reorder | −26.7% (−28.0% to −24.9%) | −27.9% (−28.5% to −27.6%) | 192 | 192 | +13.58 s | +17.72 s | 17.93 | 24.52 |
+| Adaptive + reorder, term off | −12.3% (−15.3% to −8.3%) | −7.3% (−7.7% to −7.0%) | 82 | 32 | +11.93 s | +30.07 s | 16.47 | 36.93 |
+| Adaptive + reorder, term on | −29.7% (−30.4% to −28.7%) | −20.9% (−24.1% to −16.2%) | 189 | 127 | +12.29 s | +20.57 s | 16.49 | 27.32 |
+
+**Finding.** The term beat term off on job time in every pause seed: −17.9% to −22.3% at A = 12 and
+−9.9% to −18.3% at A = 16. Against fixed T = 2 + reorder it was 4.1% faster at A = 12 (23.73 s vs
+24.74 s) and 9.8% slower at A = 16 (35.14 s vs 32.00 s). Mean Q was 1.53 s at A = 12 and 1.27 s at
+A = 16; mean η was 0.837.
+
+**Limits.** The prediction that term on would land between term off and T = 2 held at A = 16 and
+missed at A = 12, where it beat both. Without max-wait, the longest queue wait was 16.49 s at A = 12
+and 27.32 s at A = 16 with the term on. With CPU offload the term is untested: the offload grid in
+the plan was not run, and section 5e ran without it. One workload seed, two loads.
+
+Run doc: [`runs/adaptive-queue-1.md`](runs/adaptive-queue-1.md); plan and prediction:
+[`queue-term-plan.md`](queue-term-plan.md), section "No-offload grid".
 
 ## 5. CPU offload
 
@@ -386,7 +421,9 @@ except for the items below. The router simulation (7a) was not rerun; its number
    the plan's half-speed estimate in all four cells (`router-check-1.md`). Offload-aware adaptive:
    predicted points 2 (15–20% faster than T = 2) and 5 (reload speed) did not hold, and points 1, 3
    and 4 held in part (`offload-aware-1.md`). The simulator predicted stock + offload at 17.23 s
-   (A = 12); the lab measured 18.23 s.
+   (A = 12); the lab measured 18.23 s. Queueing term: the predicted job time between term off and
+   T = 2 + reorder held at A = 16 but not at A = 12, where term on beat both; the predicted rise in
+   pins over 73 and 30 of 192 held at both loads (`adaptive-queue-1.md`).
 
 ## 9. Setup and how to reproduce
 
@@ -397,7 +434,7 @@ except for the items below. The router simulation (7a) was not rerun; its number
 | Models | `hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4` (all single-server runs); `casperhansen/llama-3.2-3b-instruct-awq` (router check) |
 | KV cache | `--num-gpu-blocks-override 1024`: 1,024 blocks of 16 tokens (16,384 tokens), 131,072 bytes per token on the 8B; `--gpu-memory-utilization 0.85` (0.45 per server for the 3B pair) |
 | Server command | `vllm serve <model> --port 8000 --gpu-memory-utilization 0.85 --enable-prompt-tokens-details --max-model-len 8192 --num-gpu-blocks-override 1024`, env `VLLM_SERVER_DEV_MODE=1`; `--max-model-len 16368` for sections 5d and 6 |
-| Fork | `sarvesh-halbe/vllm-kvlease`, v0.31.0 plus our changes, installed editable with `VLLM_USE_PRECOMPILED=1` (kernels identical to stock): `ttl-pin` at `c100caf` (sweep 1), `4549467` (sweep 2), `d871657` (ablation); `ttl-adaptive` at `139152b` (overnight-1, 5b, 5c, 5d T = 2); `ttl-offload-aware` at `bb3a36c` (5e, 5d adaptive) |
+| Fork | `sarvesh-halbe/vllm-kvlease`, v0.31.0 plus our changes, installed editable with `VLLM_USE_PRECOMPILED=1` (kernels identical to stock): `ttl-pin` at `c100caf` (sweep 1), `4549467` (sweep 2), `d871657` (ablation); `ttl-adaptive` at `139152b` (overnight-1, 5b, 5c, 5d T = 2); `ttl-offload-aware` at `bb3a36c` (5e, 5d adaptive); `ttl-queue-term` at `446e245` (4a) |
 | Workload | closed loop, 48 jobs from workload seed 1: 4–6 turns (240 turns, 192 pinnable), first input 1,041–1,723 tokens, tool output 100–380, output 41–119, exponential tool pauses with mean 1.47 s; 5d uses `configs/longctx.json` (12–16 turns, 668 turns) |
 | Seeds | sections 1–2: workload seed 1's own pauses, three runs with fresh filler text; from section 3 on: pause seeds 1, 2, 3 (`--pause-seed`), paired across configs; adaptive warm-ups on pause seed 4; router simulation seeds 100–109 |
 | Run order | prefix cache (and CPU copy) reset before every run; one unmeasured A = 8 warm-up after each server start; adaptive configs restart the server before each measured run |
@@ -424,7 +461,7 @@ python -m kvlease.bench.serve_pair configs/runs/llama3b-awq-1024-x2.json
 # router simulation (7a), CPU only
 python -m kvlease.sim.sweep --help
 
-# the four figures, from a directory holding the raw run files
+# the five figures, from a directory holding the raw run files
 python -m kvlease.bench.plot_results --results results --out docs/plots
 ```
 
